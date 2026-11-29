@@ -101,6 +101,31 @@ check_steamcmd_64bit() {
   return 1
 }
 
+# Debian's /usr/bin/steamcmd wrapper only seeds the steamcmd dir when it does not exist, so a
+# dir that exists but lacks steamcmd.sh makes every steamcmd call exit 127. 3.8.11 shipped
+# that dir empty, and a named volume first mounted under 3.8.11 keeps it empty on every later
+# image. Restore just the missing files from the packaged copy (as the wrapper would);
+# steamcmd replaces them with newer ones itself on first run.
+repair_steamcmd_seed() {
+  local steamcmd_dir="${1:-${HOME}/.local/share/Steam/steamcmd}"
+  local packaged_dir="${2:-/usr/lib/games/steam}"
+
+  [ -d "$steamcmd_dir" ] || return 0
+  if [ -e "${steamcmd_dir}/steamcmd.sh" ] && [ -e "${steamcmd_dir}/linux32/steamcmd" ]; then
+    return 0
+  fi
+
+  if mkdir -p "${steamcmd_dir}/linux32" &&
+    { [ -e "${steamcmd_dir}/steamcmd.sh" ] || cp "${packaged_dir}/steamcmd.sh" "${steamcmd_dir}/"; } &&
+    { [ -e "${steamcmd_dir}/linux32/steamcmd" ] || cp "${packaged_dir}/steamcmd" "${steamcmd_dir}/linux32/"; }; then
+    log "Re-seeded ${steamcmd_dir} from ${packaged_dir}: it existed without steamcmd.sh or linux32/steamcmd (left empty by 3.8.11 in a persisted volume)"
+    return 0
+  fi
+
+  log "Could not re-seed ${steamcmd_dir} from ${packaged_dir}; steamcmd will fail with exit 127. Delete that directory (or the volume holding it) and restart."
+  return 1
+}
+
 # Function to safely shut down the server
 clean_up() {
   log "Safely shutting down..."
@@ -222,6 +247,9 @@ main() {
 
   # Validate runtime write access in rootless mode
   validate_runtime_paths
+
+  # Repair a steamcmd dir left empty in a persisted volume (#1588)
+  repair_steamcmd_seed || true
 
   # Navigate to the Valheim game directory
   log "Navigating to steam home..."
