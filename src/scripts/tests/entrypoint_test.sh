@@ -128,6 +128,52 @@ output="$(STEAMCMD_64BIT=TRUE check_steamcmd_64bit "$steamcmd_dir")"
 assert_eq "0" "$?" "check_steamcmd_64bit passes with an executable linux64/steamcmd"
 assert_contains "$output" "64-bit" "check_steamcmd_64bit reports the 64-bit mode"
 
+# --- repair_steamcmd_seed ----------------------------------------------------
+
+seed_root="$(mktemp -d)"
+trap 'rm -rf "$steamcmd_dir" "$seed_root"' EXIT
+packaged="$seed_root/packaged"
+mkdir -p "$packaged"
+printf 'packaged-sh\n' >"$packaged/steamcmd.sh"
+printf 'packaged-bin\n' >"$packaged/steamcmd"
+chmod 755 "$packaged/steamcmd.sh" "$packaged/steamcmd"
+
+missing="$seed_root/missing/steamcmd"
+repair_steamcmd_seed "$missing" "$packaged" >/dev/null
+assert_eq "0" "$?" "repair_steamcmd_seed is a no-op when the steamcmd dir does not exist"
+assert_eq "no" "$([ -e "$missing" ] && echo yes || echo no)" "repair_steamcmd_seed leaves a missing dir for the wrapper to seed"
+
+empty="$seed_root/empty/steamcmd"
+mkdir -p "$empty"
+output="$(repair_steamcmd_seed "$empty" "$packaged")"
+assert_eq "0" "$?" "repair_steamcmd_seed succeeds on an empty steamcmd dir"
+assert_eq "packaged-sh" "$(cat "$empty/steamcmd.sh" 2>/dev/null)" "repair_steamcmd_seed restores steamcmd.sh"
+assert_eq "packaged-bin" "$(cat "$empty/linux32/steamcmd" 2>/dev/null)" "repair_steamcmd_seed restores linux32/steamcmd"
+assert_contains "$output" "Re-seeded" "repair_steamcmd_seed logs the repair"
+
+healthy="$seed_root/healthy/steamcmd"
+mkdir -p "$healthy/linux32"
+printf 'updated-sh\n' >"$healthy/steamcmd.sh"
+printf 'updated-bin\n' >"$healthy/linux32/steamcmd"
+output="$(repair_steamcmd_seed "$healthy" "$packaged")"
+assert_eq "0" "$?" "repair_steamcmd_seed succeeds on a healthy steamcmd dir"
+assert_eq "updated-sh" "$(cat "$healthy/steamcmd.sh")" "repair_steamcmd_seed keeps a self-updated steamcmd.sh"
+assert_eq "updated-bin" "$(cat "$healthy/linux32/steamcmd")" "repair_steamcmd_seed keeps a self-updated linux32/steamcmd"
+assert_eq "" "$output" "repair_steamcmd_seed is silent when nothing is missing"
+
+partial="$seed_root/partial/steamcmd"
+mkdir -p "$partial/linux32"
+printf 'updated-bin\n' >"$partial/linux32/steamcmd"
+repair_steamcmd_seed "$partial" "$packaged" >/dev/null
+assert_eq "packaged-sh" "$(cat "$partial/steamcmd.sh" 2>/dev/null)" "repair_steamcmd_seed restores only the missing steamcmd.sh"
+assert_eq "updated-bin" "$(cat "$partial/linux32/steamcmd")" "repair_steamcmd_seed does not overwrite an existing linux32/steamcmd"
+
+broken="$seed_root/broken/steamcmd"
+mkdir -p "$broken"
+output="$(repair_steamcmd_seed "$broken" "$seed_root/nope")"
+assert_eq "1" "$?" "repair_steamcmd_seed fails when the packaged copy is unavailable"
+assert_contains "$output" "Could not re-seed" "repair_steamcmd_seed explains a failed repair"
+
 # --- summary ---------------------------------------------------------------
 
 printf '\n%d assertions, %d failures\n' "$assertions" "$failures"
