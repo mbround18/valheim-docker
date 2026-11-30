@@ -236,3 +236,7 @@
 ## v3.8.13 (2026-11-23)
 
 - feat: opt-in 64-bit SteamCMD for gVisor and Kata (integrates #1596) (#1599)
+
+## v3.8.14 (2026-11-30)
+
+- fix(entrypoint): re-seed a steamcmd dir left empty in a persisted volume (#1601)
