@@ -240,3 +240,7 @@
 ## v3.8.14 (2026-11-30)
 
 - fix(entrypoint): re-seed a steamcmd dir left empty in a persisted volume (#1601)
+
+## v3.8.15 (2026-12-02)
+
+- chore(deps): update rust crate zip to v9.0.5 [security] (#1591)
