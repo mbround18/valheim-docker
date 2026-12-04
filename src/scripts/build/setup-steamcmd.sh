@@ -73,7 +73,8 @@ fi
 # Move the Steam state into a read-only template that entrypoint.sh copies back into $HOME
 # at startup, so each container's copy belongs to the uid:gid it runs as, whatever that is.
 # $HOME itself becomes sticky and world-writable like /tmp: any uid can create its own
-# entries there, but none can replace steam's. Nothing the image ships is world-writable.
+# entries there, but none can replace steam's. Nothing else the image ships is
+# world-writable.
 template="$HOME/.steam-template"
 mkdir -p "$template"
 for entry in .steam .local Steam steamcmd; do
@@ -83,3 +84,8 @@ for entry in .steam .local Steam steamcmd; do
 done
 chmod -R u+rwX,go+rX,go-w "$template"
 chmod 1777 "$HOME"
+# The game directory is a mount point. Left unmounted, it must still take a game install
+# from any uid:gid, so it gets the same sticky mode; a mounted volume brings its own.
+# Backups and saves are not created here, so any uid can create them under $HOME.
+mkdir -p "$HOME/valheim"
+chmod 1777 "$HOME/valheim"

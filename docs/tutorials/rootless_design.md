@@ -62,6 +62,44 @@ matters: the Valheim server itself keeps running when it cannot save, logging
 from it) stays stale. Fix the ownership of the mounted volumes rather than working around the
 check.
 
+The error names the uid:gid the container runs as, so the fix is a `chown -R` of that
+volume to those ids, or running as the volume's owner.
+
+## Read-Only Root Filesystem
+
+With `readOnlyRootFilesystem: true` (Kubernetes) or `read_only: true` (Compose), the
+container cannot copy its Steam state into `/home/steam`. Give it writable mounts for the
+paths it writes, and it seeds the empty `.steam` and `.local` mounts at startup:
+
+| Path                                           | Holds                    | Mount                 |
+| ---------------------------------------------- | ------------------------ | --------------------- |
+| `/home/steam/valheim`                          | the game install         | volume                |
+| `/home/steam/.config/unity3d/IronGate/Valheim` | worlds                   | volume                |
+| `/home/steam/backups`                          | backups                  | volume                |
+| `/home/steam/.steam`, `/home/steam/.local`     | SteamCMD and its updates | `tmpfs` or `emptyDir` |
+| `/tmp`                                         | passwd entry, temp files | `tmpfs` or `emptyDir` |
+
+```yaml
+services:
+  valheim:
+    image: mbround18/valheim:3
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/steam/.steam:exec,uid=1000,gid=1000
+      - /home/steam/.local:exec,uid=1000,gid=1000
+    volumes:
+      - ./valheim/server:/home/steam/valheim
+      - ./valheim/saves:/home/steam/.config/unity3d/IronGate/Valheim
+      - ./valheim/backups:/home/steam/backups
+```
+
+Set the tmpfs `uid`/`gid` to the ids the container runs as, and keep `exec` on `.steam` and
+`.local`: Docker mounts a tmpfs `noexec` by default, and SteamCMD runs from there. In
+Kubernetes, an `emptyDir` with `fsGroup` set does the same. Do not mount over `/home/steam`
+itself: the scripts and the Steam template live there.
+
 ## Migration Checklist
 
 1. Stop the running container.
