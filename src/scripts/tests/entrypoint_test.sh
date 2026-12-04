@@ -252,10 +252,49 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$home_root/denied"
   output="$(check_home_access "$home_root/denied")"
   assert_eq "1" "$?" "check_home_access fails when the home cannot be entered"
-  assert_contains "$output" ':1000"' "check_home_access tells the user to run in group 1000"
+  assert_contains "$output" "$(id -u):$(id -g)" "check_home_access names the uid:gid that needs access"
   chmod 755 "$home_root/denied"
 fi
 rm -rf "$home_root"
+
+# --- seed_steam_home ---------------------------------------------------------
+
+seed_root="$(mktemp -d)"
+template="$seed_root/template"
+mkdir -p "$template/.local/share/Steam/steamcmd/linux32" "$template/.steam"
+printf 'sh\n' >"$template/.local/share/Steam/steamcmd/steamcmd.sh"
+ln -s /home/steam/.local/share/Steam/steamcmd/linux32 "$template/.steam/sdk32"
+chmod -R go-w,a+rX "$template"
+chmod 555 "$template/.local/share/Steam/steamcmd"
+
+home="$seed_root/home"
+mkdir -p "$home"
+seed_steam_home "$template" "$home" >/dev/null
+assert_eq "0" "$?" "seed_steam_home copies the template into an empty home"
+assert_eq "sh" "$(cat "$home/.local/share/Steam/steamcmd/steamcmd.sh" 2>/dev/null)" "seed_steam_home copies steamcmd"
+assert_eq "/home/steam/.local/share/Steam/steamcmd/linux32" "$(readlink "$home/.steam/sdk32")" "seed_steam_home keeps the sdk symlinks as symlinks"
+assert_eq "$(id -u)" "$(stat -c %u "$home/.local/share/Steam")" "seed_steam_home copies belong to the runtime uid"
+touch "$home/.local/share/Steam/steamcmd/probe" 2>/dev/null
+assert_eq "yes" "$([ -e "$home/.local/share/Steam/steamcmd/probe" ] && echo yes || echo no)" "seed_steam_home copies are writable by the runtime uid"
+
+printf 'updated\n' >"$home/.local/share/Steam/steamcmd/steamcmd.sh"
+seed_steam_home "$template" "$home" >/dev/null
+assert_eq "updated" "$(cat "$home/.local/share/Steam/steamcmd/steamcmd.sh")" "seed_steam_home keeps existing state on a container restart"
+
+seed_steam_home "$seed_root/none" "$home" >/dev/null
+assert_eq "0" "$?" "seed_steam_home is a no-op without a template"
+
+if [ "$(id -u)" -ne 0 ]; then
+  locked="$seed_root/locked"
+  mkdir -p "$locked"
+  chmod 555 "$locked"
+  output="$(seed_steam_home "$template" "$locked")"
+  assert_eq "1" "$?" "seed_steam_home fails when the home is not writable"
+  assert_contains "$output" "$(id -u):$(id -g)" "seed_steam_home names the uid:gid that needs write access"
+  chmod 755 "$locked"
+fi
+chmod -R u+w "$seed_root"
+rm -rf "$seed_root"
 
 # --- summary ---------------------------------------------------------------
 

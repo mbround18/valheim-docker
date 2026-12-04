@@ -122,18 +122,41 @@ check_user_and_group() {
 }
 
 # Function to set up the environment, including sourcing utility scripts and setting environment variables
-# /home/steam is mode 770 (steam:steam), so a runtime gid other than 1000 cannot enter
-# it and every script under it is out of reach. Fail with the fix instead of a trail of
-# "command not found" errors.
+# A user-mounted /home/steam can still shut the runtime uid out. Fail with the fix instead
+# of a trail of "command not found" errors.
 # Usage: check_home_access [home]
 check_home_access() {
   local home="${1:-/home/steam}"
   if [ -x "$home" ] && [ -r "$home" ]; then
     return 0
   fi
-  log "Cannot enter ${home} as uid $(id -u) gid $(id -g). Run the container in the steam group:"
-  log "  user: \"$(id -u):1000\"  (Kubernetes: runAsGroup: 1000)"
+  log "Cannot enter ${home}: make it readable and searchable by uid:gid $(id -u):$(id -g)"
   return 1
+}
+
+# The image keeps the Steam client state (~/.steam, ~/.local/share/Steam) as a read-only
+# template, and /home/steam is sticky and world-writable like /tmp. Each container copies the
+# template in, so the copy belongs to whatever uid:gid the container runs as, while the
+# image's own files stay writable only by steam.
+# Usage: seed_steam_home [template] [home]
+seed_steam_home() {
+  local template="${1:-/home/steam/.steam-template}"
+  local home="${2:-$HOME}"
+  [ -d "$template" ] || return 0
+
+  local entry name
+  for entry in "$template"/.[!.]* "$template"/*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name="${entry##*/}"
+    if [ -e "${home}/${name}" ] || [ -L "${home}/${name}" ]; then
+      continue
+    fi
+    if ! cp -RP --preserve=mode,timestamps "$entry" "${home}/${name}" 2>/dev/null ||
+      ! chmod -R u+rwX "${home}/${name}" 2>/dev/null; then
+      log "Could not copy ${entry} into ${home}; SteamCMD cannot run. Make ${home} writable by uid:gid $(id -u):$(id -g)"
+      return 1
+    fi
+  done
 }
 
 setup_environment() {
@@ -306,6 +329,9 @@ main() {
   # Check current user and steam user details
   check_user_and_group
   check_home_access || exit 1
+
+  # Give this uid its own copy of the Steam state (any uid:gid, no shared group needed)
+  seed_steam_home || true
 
   # Set up environment (sources utils.sh)
   setup_environment

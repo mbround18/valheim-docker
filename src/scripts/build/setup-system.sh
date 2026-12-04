@@ -71,8 +71,7 @@ mkdir -p /home/steam/.steam/steam/package
 mkdir -p /home/steam /home/steam/valheim /home/steam/.steam
 mkdir -p /tmp/dumps && chmod ugo+rw /tmp/dumps
 chown -R "${PUID}:${PGID}" /home/steam
-# Group-writable home so any runtime uid in the steam group (gid 1000) works: the legacy
-# uid 111, or an arbitrary uid such as `user: "1001:1000"` (entrypoint.sh gives it a
-# passwd entry through libnss_wrapper). Not world-writable: that would let any uid
-# rewrite the steamcmd binaries.
+# Group-writable for the steam group. Arbitrary uid:gid pairs do not rely on this:
+# setup-steamcmd.sh makes /home/steam sticky and world-writable, and entrypoint.sh copies
+# the Steam state in for each container's own uid.
 chmod -R g+rwX /home/steam

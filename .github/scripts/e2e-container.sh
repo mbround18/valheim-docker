@@ -13,8 +13,9 @@
 #   D. Legacy user 111:1000 on a 111-owned volume still boots. That needs the
 #      group-writable steamcmd dirs and the steam-legacy passwd entry; without a passwd
 #      entry the Valheim server segfaults at startup.
-#   E. An arbitrary uid (2002:1000) boots: entrypoint.sh gives it a passwd entry through
-#      libnss_wrapper (#1604).
+#   E. An arbitrary uid:gid (1002:1001) the image knows nothing about boots: entrypoint.sh
+#      gives it a passwd entry through libnss_wrapper and its own copy of the Steam state
+#      (#1604).
 #
 # Usage: .github/scripts/e2e-container.sh <image>
 #   WORKDIR=<dir>  use this directory for the volumes (default: a fresh temp dir)
@@ -199,11 +200,11 @@ start 111:1000
 check "D server connects as legacy 111:1000" wait_connected 900
 check "D runtime uid is 111" sh -c "docker logs '${NAME}' 2>&1 | grep -q 'Runtime uid: 111'"
 
-echo "=== E. arbitrary uid 2002:1000 with no passwd entry in the image"
+echo "=== E. arbitrary uid:gid 1002:1001, unknown to the image"
 stop
-as_root 'chown -R 2002:1000 /w/server /w/saves /w/backups'
-start 2002:1000
-check "E server connects as arbitrary 2002:1000" wait_connected 900
+as_root 'chown -R 1002:1001 /w/server /w/saves /w/backups'
+start 1002:1001
+check "E server connects as arbitrary 1002:1001" wait_connected 900
 check "E server got a passwd entry through libnss_wrapper" \
   in_container 'pid=$(pgrep -f valheim_server.x86_64 | head -1); tr "\0" "\n" </proc/$pid/environ | grep -q "^LD_PRELOAD=.*libnss_wrapper.so"'
 
