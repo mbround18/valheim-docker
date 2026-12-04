@@ -24,6 +24,64 @@ runtime_user_label() {
   fi
 }
 
+# Synthesize passwd/group entries via libnss_wrapper when the runtime UID or GID
+# is absent from /etc/passwd or /etc/group. The Valheim server segfaults at startup
+# (in PlayFab's logger) when getpwuid(getuid()) returns NULL, so arbitrary non-root
+# UIDs need a virtual entry without requiring root or bind-mounting /etc/passwd.
+setup_nss_wrapper() {
+  local src_passwd="${1:-/etc/passwd}"
+  local src_group="${2:-/etc/group}"
+  local out_dir="${3:-/tmp}"
+  local uid="${4:-$(id -u)}"
+  local gid="${5:-$(id -g)}"
+
+  local need_passwd=0 need_group=0
+  if ! awk -F: -v id="$uid" '$3 == id { found=1; exit } END { exit !found }' "$src_passwd" 2>/dev/null; then
+    need_passwd=1
+  fi
+  if ! awk -F: -v id="$gid" '$3 == id { found=1; exit } END { exit !found }' "$src_group" 2>/dev/null; then
+    need_group=1
+  fi
+  if [ "$need_passwd" -eq 0 ] && [ "$need_group" -eq 0 ]; then
+    return 0
+  fi
+
+  local passwd_file="${out_dir}/valheim-nss-passwd-${uid}"
+  local group_file="${out_dir}/valheim-nss-group-${gid}"
+
+  if [ "$need_passwd" -eq 1 ]; then
+    if ! {
+      cat "$src_passwd"
+      printf 'steam-%s:x:%s:%s:Steam User:%s:/bin/bash\n' "$uid" "$uid" "$gid" "${HOME:-/home/steam}"
+    } >"$passwd_file" 2>/dev/null; then
+      log "Could not write ${passwd_file}; getpwuid(${uid}) may fail"
+      return 1
+    fi
+    export NSS_WRAPPER_PASSWD="$passwd_file"
+  else
+    export NSS_WRAPPER_PASSWD="$src_passwd"
+  fi
+
+  if [ "$need_group" -eq 1 ]; then
+    if ! {
+      cat "$src_group"
+      printf 'steam-%s:x:%s:\n' "$gid" "$gid"
+    } >"$group_file" 2>/dev/null; then
+      log "Could not write ${group_file}; getgrgid(${gid}) may fail"
+      return 1
+    fi
+    export NSS_WRAPPER_GROUP="$group_file"
+  else
+    export NSS_WRAPPER_GROUP="$src_group"
+  fi
+
+  case ":${LD_PRELOAD:-}:" in
+    *:libnss_wrapper.so:*) ;;
+    "::") export LD_PRELOAD="libnss_wrapper.so" ;;
+    *) export LD_PRELOAD="${LD_PRELOAD}:libnss_wrapper.so" ;;
+  esac
+}
+
 # Run a command with elevated privileges when possible.
 # If elevation is not available (common in explicit rootless user mode),
 # return non-zero and let the caller decide whether to skip.
@@ -223,6 +281,9 @@ check_memory() {
 
 # Main script execution
 main() {
+  # Provide virtual passwd/group entries when running as an arbitrary UID/GID
+  setup_nss_wrapper || true
+
   log "Valheim Server - $(date)"
   log "Initializing your container..."
 

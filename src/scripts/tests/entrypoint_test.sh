@@ -174,6 +174,57 @@ output="$(repair_steamcmd_seed "$broken" "$seed_root/nope")"
 assert_eq "1" "$?" "repair_steamcmd_seed fails when the packaged copy is unavailable"
 assert_contains "$output" "Could not re-seed" "repair_steamcmd_seed explains a failed repair"
 
+# --- setup_nss_wrapper -------------------------------------------------------
+
+nss_root="$(mktemp -d)"
+trap 'rm -rf "$steamcmd_dir" "$seed_root" "$nss_root"' EXIT
+fake_passwd="$nss_root/passwd"
+fake_group="$nss_root/group"
+cat >"$fake_passwd" <<'EOF'
+root:x:0:0:root:/root:/bin/bash
+steam:x:1000:1000::/home/steam:/bin/bash
+EOF
+cat >"$fake_group" <<'EOF'
+root:x:0:
+steam:x:1000:
+EOF
+
+# Existing UID and GID: complete no-op, LD_PRELOAD untouched.
+(
+  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
+  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out1" 1000 1000
+  printf '%s|%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_PASSWD-}" "${NSS_WRAPPER_GROUP-}"
+) >"$nss_root/res1"
+assert_eq "||" "$(cat "$nss_root/res1")" "setup_nss_wrapper is a no-op when uid and gid exist"
+
+# Arbitrary UID and GID: synthesizes both files and sets LD_PRELOAD.
+mkdir -p "$nss_root/out2"
+(
+  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
+  HOME="/home/steam" setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out2" 1001 1001
+  printf '%s|%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_PASSWD-}" "${NSS_WRAPPER_GROUP-}"
+) >"$nss_root/res2"
+assert_eq "libnss_wrapper.so|${nss_root}/out2/valheim-nss-passwd-1001|${nss_root}/out2/valheim-nss-group-1001" \
+  "$(cat "$nss_root/res2")" "setup_nss_wrapper exports wrapper vars for an unknown uid:gid"
+assert_contains "$(cat "$nss_root/out2/valheim-nss-passwd-1001")" "steam-1001:x:1001:1001:Steam User:/home/steam:/bin/bash" \
+  "setup_nss_wrapper writes synthetic passwd line"
+assert_contains "$(cat "$nss_root/out2/valheim-nss-group-1001")" "steam-1001:x:1001:" \
+  "setup_nss_wrapper writes synthetic group line"
+
+# Preserves an existing LD_PRELOAD entry, stays idempotent, and points
+# NSS_WRAPPER_GROUP at the source group file when only the uid is missing
+# (libnss_wrapper requires both NSS_WRAPPER_PASSWD and NSS_WRAPPER_GROUP).
+mkdir -p "$nss_root/out3"
+(
+  export LD_PRELOAD="/opt/custom.so"
+  unset NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
+  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out3" 2002 1000
+  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out3" 2002 1000
+  printf '%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_GROUP-}"
+) >"$nss_root/res3"
+assert_eq "/opt/custom.so:libnss_wrapper.so|${fake_group}" "$(cat "$nss_root/res3")" \
+  "setup_nss_wrapper appends to existing LD_PRELOAD idempotently and keeps source group file"
+
 # --- summary ---------------------------------------------------------------
 
 printf '\n%d assertions, %d failures\n' "$assertions" "$failures"

@@ -1,4 +1,3 @@
-use std::ops::Add;
 use std::process::{Child, Command};
 
 use log::debug;
@@ -66,6 +65,15 @@ fn parse_path(env_var: &str, default: String, alt: String) -> String {
     String::from(&alt)
   } else {
     String::from(&output)
+  }
+}
+
+fn join_ld_preload(existing: &str, doorstop_lib: &str) -> String {
+  let trimmed = existing.trim_matches(|c: char| c == ':' || c.is_ascii_whitespace());
+  if trimmed.is_empty() {
+    doorstop_lib.to_string()
+  } else {
+    format!("{trimmed}:{doorstop_lib}")
   }
 }
 
@@ -137,7 +145,10 @@ impl BepInExEnvironment {
     );
 
     debug!("Parsing LD locations.");
-    let ld_preload = environment::fetch_var(constants::LD_PRELOAD_VAR, "").add(&doorstop_lib);
+    let ld_preload = join_ld_preload(
+      &environment::fetch_var(constants::LD_PRELOAD_VAR, ""),
+      &doorstop_lib,
+    );
     let ld_library_path = environment::fetch_var(
       constants::LD_LIBRARY_PATH_VAR,
       format!("./linux64:{doorstop_libs}").as_str(),
@@ -195,7 +206,10 @@ impl BepInExEnvironment {
     );
 
     debug!("Parsing LD locations.");
-    let ld_preload = environment::fetch_var(constants::LD_PRELOAD_VAR, "").add(&doorstop_lib);
+    let ld_preload = join_ld_preload(
+      &environment::fetch_var(constants::LD_PRELOAD_VAR, ""),
+      &doorstop_lib,
+    );
     let ld_library_path = environment::fetch_var(
       constants::LD_LIBRARY_PATH_VAR,
       format!("./linux64:{doorstop_libs}").as_str(),
@@ -705,6 +719,28 @@ mod bepinex_tests {
   fn is_v4_or_newer_handles_prerelease() {
     assert_eq!(is_v4_or_newer("5.5.0"), Some(true));
     assert_eq!(is_v4_or_newer("5.3.0"), Some(false));
+  }
+
+  #[test]
+  fn join_ld_preload_handles_empty_and_existing() {
+    assert_eq!(
+      join_ld_preload("", "/game/doorstop_libs/libdoorstop_x64.so"),
+      "/game/doorstop_libs/libdoorstop_x64.so"
+    );
+    assert_eq!(
+      join_ld_preload(
+        "libnss_wrapper.so",
+        "/game/doorstop_libs/libdoorstop_x64.so"
+      ),
+      "libnss_wrapper.so:/game/doorstop_libs/libdoorstop_x64.so"
+    );
+    assert_eq!(
+      join_ld_preload(
+        "libnss_wrapper.so:",
+        "/game/doorstop_libs/libdoorstop_x64.so"
+      ),
+      "libnss_wrapper.so:/game/doorstop_libs/libdoorstop_x64.so"
+    );
   }
 
   // Both constructors read GAME_LOCATION, so this has to be serialized against the

@@ -5,6 +5,8 @@ ARG DEBIAN_VERSION=13
 ARG RUST_VERSION=1.99
 ARG UBUNTU_VERSION=24
 ARG EXPECTED_OCTAL=775
+ARG PUID=1000
+ARG PGID=1000
 
 FROM rust:${RUST_VERSION} AS odin-base
 ENV DEBIAN_FRONTEND=noninteractive
@@ -60,15 +62,15 @@ FROM steamcmd/steamcmd:ubuntu-${UBUNTU_VERSION} AS valheim-root
 
 USER root
 
+ARG PUID
+ARG PGID
 ENV TZ=America/Los_Angeles \
-    DEBIAN_FRONTEND=noninteractive \
-    PUID=1000 \
-    PGID=1000
+    DEBIAN_FRONTEND=noninteractive
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     --mount=type=bind,source=src/scripts/build/setup-system.sh,target=/tmp/setup-system.sh \
-    bash /tmp/setup-system.sh
+    PUID="${PUID}" PGID="${PGID}" bash /tmp/setup-system.sh
 
 # Container information
 ARG GITHUB_SHA="not-set"
@@ -91,6 +93,7 @@ USER steam
 ENV HOME=/home/steam
 ENV USER=steam
 ARG EXPECTED_OCTAL
+ARG PGID
 
 COPY --chmod=${EXPECTED_OCTAL} --chown=steam:${PGID} --from=valheim-root /home/steam/.version /home/steam/.version
 
@@ -110,6 +113,7 @@ USER steam
 ENV HOME=/home/steam
 ENV USER=steam
 ARG EXPECTED_OCTAL
+ARG PGID
 
 # Set environment variables for Valheim server
 ENV PORT="2456" \

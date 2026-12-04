@@ -43,10 +43,9 @@ id -u
 id -g
 ```
 
-If the values are not `1000:1000`, still run the container as `1000:1000`: the server only
-starts under a uid that has an account in the image (see
-[below](#upgrading-from-images-where-steam-was-uid-111)). Give your host user access to the
-volumes through the group instead; see [Group File System Access](./group_file_system_access.md).
+Pass those IDs directly via `user: "<uid>:<gid>"` (for example `user: "1001:1001"`) and make sure your mounted volume directories are writable by that user/group. When the runtime UID or GID is not present in `/etc/passwd` or `/etc/group`, the entrypoint automatically synthesizes virtual entries using `libnss_wrapper` so Valheim's PlayFab library starts cleanly without needing a custom `/etc/passwd` bind mount or `--group-add 1000`.
+
+If you prefer multiple host users to share access to the volumes, see [Group File System Access](./group_file_system_access.md).
 
 ## What Happens When a Volume Is Not Writable
 
@@ -91,9 +90,4 @@ What that means for an existing server:
 sudo chown -R 1000:1000 ./valheim ./saves ./backups
 ```
 
-> **Only uids `1000` and `111` can run the server.** The Valheim server crashes at
-> startup (a segfault in its PlayFab logger) when the container's uid has no account in
-> the image, so a `user:` such as `1001:1001` fails even when every volume is writable.
-> If your host user is not `1000`, keep `user: "1000:1000"` and give your host user
-> access to the volumes through the group instead; see
-> [Group File System Access](./group_file_system_access.md).
+> **Arbitrary UIDs are supported:** You can run the container with any non-root `user: "<uid>:<gid>"` (such as `1001:1001` or an orchestrator-assigned UID) without adding `--group-add 1000` or bind-mounting `/etc/passwd`. Just make sure your mounted volumes (`saves`, `server`, `backups`) are writable by that UID/GID.
