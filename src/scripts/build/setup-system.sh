@@ -12,6 +12,7 @@ apt-get install -y -qq --no-install-recommends \
   build-essential procps htop net-tools nano gcc g++ gdb \
   netcat-traditional curl wget zip unzip sudo gosu dos2unix \
   libsdl2-2.0-0 jq libc6 libc6-dev libpulse-dev libatomic1 \
+  libnss-wrapper libnss-wrapper:i386 \
   tzdata bc ca-certificates
 rm -rf /var/lib/apt/lists/*
 
@@ -70,5 +71,6 @@ mkdir -p /home/steam/.steam/steam/package
 mkdir -p /home/steam /home/steam/valheim /home/steam/.steam
 mkdir -p /tmp/dumps && chmod ugo+rw /tmp/dumps
 chown -R "${PUID}:${PGID}" /home/steam
-# Group-writable home so a runtime uid that only shares the gid (arbitrary-uid orchestrators) still works.
-chmod -R g+rwX /home/steam
+# Allow any runtime uid:gid (arbitrary-uid deployments without --group-add) to traverse and
+# write runtime state under /home/steam; image scripts stay non-world-writable via COPY --chmod.
+chmod -R a+rwX /home/steam

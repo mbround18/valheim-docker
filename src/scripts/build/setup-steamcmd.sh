@@ -71,7 +71,7 @@ else
 fi
 
 # Everything above (~/.local/share/Steam, steamcmd's install and self-update dir) is
-# created after setup-system.sh made /home/steam group-writable, so repeat that here. A
-# runtime uid that only shares the steam group - `runAsUser: 111` from before steam became
-# uid 1000, or an orchestrator-assigned uid - must still pass odin's install preflight.
-chmod -R g+rwX "$HOME"
+# created after setup-system.sh set /home/steam permissions, so repeat that here. Any
+# runtime uid:gid - including arbitrary host uids that do not share the steam group -
+# must still pass odin's install preflight.
+chmod -R a+rwX "$HOME"
