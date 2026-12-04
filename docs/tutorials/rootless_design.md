@@ -43,7 +43,12 @@ id -u
 id -g
 ```
 
-Pass those IDs directly via `user: "<uid>:<gid>"` (for example `user: "1001:1001"`) and make sure your mounted volume directories are writable by that user/group. When the runtime UID or GID is not present in `/etc/passwd` or `/etc/group`, the entrypoint automatically synthesizes virtual entries using `libnss_wrapper` so Valheim's PlayFab library starts cleanly without needing a custom `/etc/passwd` bind mount or `--group-add 1000`.
+If your uid is not `1000`, run the container as that uid in the steam group, with
+`user: "<uid>:1000"` (for example `user: "1001:1000"`), and make sure your mounted volume
+directories are writable by that uid or by gid `1000`. The entrypoint gives a uid that
+has no account in the image a passwd entry through `libnss_wrapper`, so the server starts
+without a custom `/etc/passwd` bind mount. Keep the group at `1000`: the image's own
+Steam files are writable by that group, not by everyone.
 
 If you prefer multiple host users to share access to the volumes, see [Group File System Access](./group_file_system_access.md).
 
@@ -90,4 +95,8 @@ What that means for an existing server:
 sudo chown -R 1000:1000 ./valheim ./saves ./backups
 ```
 
-> **Arbitrary UIDs are supported:** You can run the container with any non-root `user: "<uid>:<gid>"` (such as `1001:1001` or an orchestrator-assigned UID) without adding `--group-add 1000` or bind-mounting `/etc/passwd`. Just make sure your mounted volumes (`saves`, `server`, `backups`) are writable by that UID/GID.
+> **Any non-root uid works in group `1000`.** Run as `user: "<uid>:1000"` (or
+> `runAsUser: <uid>` with `runAsGroup: 1000`); the entrypoint synthesizes the passwd entry
+> the Valheim server needs. A group other than `1000` cannot update SteamCMD inside the
+> image. Running as root keeps volumes owned by `1000:1000` unless `PUID`/`PGID` say
+> otherwise.

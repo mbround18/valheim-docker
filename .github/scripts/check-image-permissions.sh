@@ -4,7 +4,8 @@
 #
 #   1000:1000 - the documented `user:` / `runAsUser` value, and the image's own steam user
 #   111:1000  - steam's uid before #1507; existing `runAsUser: 111` setups rely on it
-#   1001:1001 - an arbitrary unmapped uid:gid (resolved via libnss_wrapper in entrypoint.sh)
+#   2002:1000 - an arbitrary uid in the steam group; it has no passwd entry in the image,
+#               so entrypoint.sh synthesizes one through libnss_wrapper (#1604)
 #
 # For each uid:
 #   - it must have a passwd entry (built-in for 1000/111, synthesized via setup_nss_wrapper
@@ -20,7 +21,7 @@ set -euo pipefail
 
 IMAGE="${1:?usage: $0 <image>}"
 BUILTIN_USERS=("1000:1000" "111:1000")
-ARBITRARY_USERS=("1001:1001" "2002:1000")
+ARBITRARY_USERS=("2002:1000")
 
 steam_uid="$(docker run --rm --entrypoint id "${IMAGE}" -u steam)"
 if [ "${steam_uid}" != "1000" ]; then
@@ -28,6 +29,16 @@ if [ "${steam_uid}" != "1000" ]; then
   exit 1
 fi
 echo "ok   steam is uid 1000"
+
+# Group-writable is enough for every supported uid (all share gid 1000). A world-writable
+# file under /home/steam would let any uid rewrite the steamcmd binaries.
+world_writable="$(docker run --rm --entrypoint find "${IMAGE}" /home/steam -xdev -type f -perm -o+w)"
+if [ -n "${world_writable}" ]; then
+  echo "FAIL world-writable files under /home/steam:"
+  echo "${world_writable}" | head -20
+  exit 1
+fi
+echo "ok   nothing under /home/steam is world-writable"
 
 failures=0
 for user in "${BUILTIN_USERS[@]}"; do
