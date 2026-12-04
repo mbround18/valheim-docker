@@ -174,70 +174,36 @@ output="$(repair_steamcmd_seed "$broken" "$seed_root/nope")"
 assert_eq "1" "$?" "repair_steamcmd_seed fails when the packaged copy is unavailable"
 assert_contains "$output" "Could not re-seed" "repair_steamcmd_seed explains a failed repair"
 
-# --- setup_nss_wrapper -------------------------------------------------------
+# --- prepare_rootless_env ----------------------------------------------------
+# The logic lives in `odin rootless-env` (unit tests in src/odin/utils/rootless.rs);
+# these check the shim evaluates its output and survives its failure.
 
-nss_root="$(mktemp -d)"
-trap 'rm -rf "$steamcmd_dir" "$seed_root" "$nss_root"' EXIT
-fake_passwd="$nss_root/passwd"
-fake_group="$nss_root/group"
-cat >"$fake_passwd" <<'EOF'
-root:x:0:0:root:/root:/bin/bash
-steam:x:1000:1000::/home/steam:/bin/bash
-EOF
-cat >"$fake_group" <<'EOF'
-root:x:0:
-steam:x:1000:
-EOF
-
-# Existing UID and GID: complete no-op, LD_PRELOAD untouched.
 (
   unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
-  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out1" 1000 1000
-  printf '%s|%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_PASSWD-}" "${NSS_WRAPPER_GROUP-}"
-) >"$nss_root/res1"
-assert_eq "||" "$(cat "$nss_root/res1")" "setup_nss_wrapper is a no-op when uid and gid exist"
+  odin() {
+    [ "$1" = rootless-env ] || return 99
+    printf "export NSS_WRAPPER_PASSWD='/tmp/a b'\nexport LD_PRELOAD='x.so:libnss_wrapper.so'\n"
+  }
+  prepare_rootless_env
+  printf '%s|%s|%s' "$?" "${NSS_WRAPPER_PASSWD-}" "${LD_PRELOAD-}"
+) >"$seed_root/shim1"
+assert_eq "0|/tmp/a b|x.so:libnss_wrapper.so" "$(cat "$seed_root/shim1")" \
+  "prepare_rootless_env exports what odin rootless-env prints"
 
-# Arbitrary UID and GID: synthesizes both files and sets LD_PRELOAD.
-mkdir -p "$nss_root/out2"
 (
-  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
-  HOME="/home/steam" setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out2" 1001 1001
-  printf '%s|%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_PASSWD-}" "${NSS_WRAPPER_GROUP-}"
-) >"$nss_root/res2"
-IFS='|' read -r res_preload res_passwd res_group <"$nss_root/res2"
-assert_eq "libnss_wrapper.so" "$res_preload" "setup_nss_wrapper preloads libnss_wrapper for an unknown uid:gid"
-assert_contains "$res_passwd" "$nss_root/out2/valheim-nss-passwd." "setup_nss_wrapper writes passwd to a fresh file in the output dir"
-assert_contains "$res_group" "$nss_root/out2/valheim-nss-group." "setup_nss_wrapper writes group to a fresh file in the output dir"
-assert_contains "$(cat "$res_passwd" 2>/dev/null)" "steam-1001:x:1001:1001:Steam User:/home/steam:/bin/bash" \
-  "setup_nss_wrapper writes synthetic passwd line"
-assert_contains "$(cat "$res_passwd" 2>/dev/null)" "steam:x:1000:1000::/home/steam:/bin/bash" \
-  "setup_nss_wrapper keeps the existing passwd entries"
-assert_contains "$(cat "$res_group" 2>/dev/null)" "steam-1001:x:1001:" \
-  "setup_nss_wrapper writes synthetic group line"
-
-# A file planted at a predictable name (or a symlink to one) must not be written through.
-mkdir -p "$nss_root/out4"
-printf 'planted\n' >"$nss_root/planted"
-ln -s "$nss_root/planted" "$nss_root/out4/valheim-nss-passwd-1001"
-(
-  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
-  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out4" 1001 1001
-)
-assert_eq "planted" "$(cat "$nss_root/planted")" "setup_nss_wrapper never writes through a pre-existing path"
-
-# Preserves an existing LD_PRELOAD entry, stays idempotent, and points
-# NSS_WRAPPER_GROUP at the source group file when only the uid is missing
-# (libnss_wrapper requires both NSS_WRAPPER_PASSWD and NSS_WRAPPER_GROUP).
-mkdir -p "$nss_root/out3"
-(
-  export LD_PRELOAD="/opt/custom.so"
-  unset NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
-  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out3" 2002 1000
-  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out3" 2002 1000
-  printf '%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_GROUP-}"
-) >"$nss_root/res3"
-assert_eq "/opt/custom.so:libnss_wrapper.so|${fake_group}" "$(cat "$nss_root/res3")" \
-  "setup_nss_wrapper appends to existing LD_PRELOAD idempotently and keeps source group file"
+  unset LD_PRELOAD
+  odin() {
+    if [ "$1" = rootless-env ]; then
+      echo "export LD_PRELOAD=bad"
+      return 1
+    fi
+    echo "$*"
+  }
+  output="$(prepare_rootless_env)"
+  printf '%s|%s|%s' "$?" "${LD_PRELOAD-}" "$output"
+) >"$seed_root/shim2"
+assert_contains "$(cat "$seed_root/shim2")" "1||" "prepare_rootless_env exports nothing when odin fails"
+assert_contains "$(cat "$seed_root/shim2")" "rootless-env failed" "prepare_rootless_env logs the failure"
 
 # --- check_home_access -------------------------------------------------------
 
@@ -257,42 +223,6 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 rm -rf "$home_root"
 
-# --- seed_steam_home ---------------------------------------------------------
-
-seed_root="$(mktemp -d)"
-template="$seed_root/template"
-mkdir -p "$template/.local/share/Steam/steamcmd/linux32" "$template/.steam"
-printf 'sh\n' >"$template/.local/share/Steam/steamcmd/steamcmd.sh"
-ln -s /home/steam/.local/share/Steam/steamcmd/linux32 "$template/.steam/sdk32"
-chmod -R go-w,a+rX "$template"
-chmod 555 "$template/.local/share/Steam/steamcmd"
-
-home="$seed_root/home"
-mkdir -p "$home"
-seed_steam_home "$template" "$home" >/dev/null
-assert_eq "0" "$?" "seed_steam_home copies the template into an empty home"
-assert_eq "sh" "$(cat "$home/.local/share/Steam/steamcmd/steamcmd.sh" 2>/dev/null)" "seed_steam_home copies steamcmd"
-assert_eq "/home/steam/.local/share/Steam/steamcmd/linux32" "$(readlink "$home/.steam/sdk32")" "seed_steam_home keeps the sdk symlinks as symlinks"
-assert_eq "$(id -u)" "$(stat -c %u "$home/.local/share/Steam")" "seed_steam_home copies belong to the runtime uid"
-touch "$home/.local/share/Steam/steamcmd/probe" 2>/dev/null
-assert_eq "yes" "$([ -e "$home/.local/share/Steam/steamcmd/probe" ] && echo yes || echo no)" "seed_steam_home copies are writable by the runtime uid"
-
-printf 'updated\n' >"$home/.local/share/Steam/steamcmd/steamcmd.sh"
-seed_steam_home "$template" "$home" >/dev/null
-assert_eq "updated" "$(cat "$home/.local/share/Steam/steamcmd/steamcmd.sh")" "seed_steam_home keeps existing state on a container restart"
-
-seed_steam_home "$seed_root/none" "$home" >/dev/null
-assert_eq "0" "$?" "seed_steam_home is a no-op without a template"
-
-if [ "$(id -u)" -ne 0 ]; then
-  locked="$seed_root/locked"
-  mkdir -p "$locked"
-  chmod 555 "$locked"
-  output="$(seed_steam_home "$template" "$locked")"
-  assert_eq "1" "$?" "seed_steam_home fails when the home is not writable"
-  assert_contains "$output" "$(id -u):$(id -g)" "seed_steam_home names the uid:gid that needs write access"
-  chmod 755 "$locked"
-fi
 chmod -R u+w "$seed_root"
 rm -rf "$seed_root"
 

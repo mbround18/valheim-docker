@@ -7,7 +7,7 @@
 #   2002:1000 - an arbitrary uid in the steam group
 #   1002:1001 - an arbitrary uid:gid the image knows nothing about (#1604)
 #
-# For each uid:gid, after the entrypoint's own setup_nss_wrapper and seed_steam_home:
+# For each uid:gid, after the entrypoint's own prepare_rootless_env (odin rootless-env):
 #   - it must have a passwd and group entry (built in for 1000/111, synthesized through
 #     libnss_wrapper otherwise). The Valheim server segfaults at startup (in PlayFab's
 #     logger) when getpwuid(getuid()) returns NULL.
@@ -52,8 +52,7 @@ for user in "${USERS[@]}"; do
     --entrypoint bash "${IMAGE}" -c '
       source /entrypoint.sh
       set -e
-      setup_nss_wrapper
-      seed_steam_home
+      prepare_rootless_env
       status=0
       if ! getent passwd "$(id -u)" >/dev/null; then
         echo "  no passwd entry for uid $(id -u); the Valheim server segfaults without one"
@@ -69,7 +68,7 @@ for user in "${USERS[@]}"; do
       fi
       steamcmd32=/home/steam/.local/share/Steam/steamcmd/linux32/steamcmd
       if [ ! -x "$steamcmd32" ]; then
-        echo "  seed_steam_home did not provide $steamcmd32"
+        echo "  prepare_rootless_env did not provide $steamcmd32"
         status=1
       elif grep -q "cannot be preloaded" <<<"$("$steamcmd32" --help 2>&1 || true)"; then
         echo "  32-bit steamcmd failed to preload libnss_wrapper.so"

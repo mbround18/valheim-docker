@@ -24,64 +24,20 @@ runtime_user_label() {
   fi
 }
 
-# Synthesize passwd/group entries via libnss_wrapper when the runtime UID or GID
-# is absent from /etc/passwd or /etc/group. The Valheim server segfaults at startup
-# (in PlayFab's logger) when getpwuid(getuid()) returns NULL, so arbitrary non-root
-# UIDs need a virtual entry without requiring root or bind-mounting /etc/passwd.
-setup_nss_wrapper() {
-  local src_passwd="${1:-/etc/passwd}"
-  local src_group="${2:-/etc/group}"
-  local out_dir="${3:-/tmp}"
-  local uid="${4:-$(id -u)}"
-  local gid="${5:-$(id -g)}"
-
-  local need_passwd=0 need_group=0
-  if ! awk -F: -v id="$uid" '$3 == id { found=1; exit } END { exit !found }' "$src_passwd" 2>/dev/null; then
-    need_passwd=1
+# Lets the container run as any uid:gid (see docs/tutorials/rootless_design.md).
+# `odin rootless-env` copies the image's read-only Steam template into $HOME for this uid,
+# and, when the uid or gid has no passwd/group entry, synthesizes one through libnss_wrapper:
+# the Valheim server segfaults at startup (in PlayFab's logger) when getpwuid(getuid())
+# returns NULL. It prints `export` lines (NSS_WRAPPER_PASSWD, NSS_WRAPPER_GROUP,
+# LD_PRELOAD) and reports problems on stderr; evaluating them here makes every later
+# process inherit them.
+prepare_rootless_env() {
+  local exports
+  if ! exports="$(odin rootless-env)"; then
+    log "odin rootless-env failed; continuing without libnss_wrapper or a seeded Steam home"
+    return 1
   fi
-  if ! awk -F: -v id="$gid" '$3 == id { found=1; exit } END { exit !found }' "$src_group" 2>/dev/null; then
-    need_group=1
-  fi
-  if [ "$need_passwd" -eq 0 ] && [ "$need_group" -eq 0 ]; then
-    return 0
-  fi
-
-  # mktemp names are unpredictable and created exclusively, so nothing planted at a
-  # guessable path in a shared /tmp can be written through.
-  local passwd_file group_file
-  if [ "$need_passwd" -eq 1 ]; then
-    if ! passwd_file="$(mktemp "${out_dir}/valheim-nss-passwd.XXXXXX" 2>/dev/null)" ||
-      ! {
-        cat "$src_passwd"
-        printf 'steam-%s:x:%s:%s:Steam User:%s:/bin/bash\n' "$uid" "$uid" "$gid" "${HOME:-/home/steam}"
-      } >"$passwd_file" 2>/dev/null; then
-      log "Could not write a passwd file in ${out_dir}; getpwuid(${uid}) may fail"
-      return 1
-    fi
-    export NSS_WRAPPER_PASSWD="$passwd_file"
-  else
-    export NSS_WRAPPER_PASSWD="$src_passwd"
-  fi
-
-  if [ "$need_group" -eq 1 ]; then
-    if ! group_file="$(mktemp "${out_dir}/valheim-nss-group.XXXXXX" 2>/dev/null)" ||
-      ! {
-        cat "$src_group"
-        printf 'steam-%s:x:%s:\n' "$gid" "$gid"
-      } >"$group_file" 2>/dev/null; then
-      log "Could not write a group file in ${out_dir}; getgrgid(${gid}) may fail"
-      return 1
-    fi
-    export NSS_WRAPPER_GROUP="$group_file"
-  else
-    export NSS_WRAPPER_GROUP="$src_group"
-  fi
-
-  case ":${LD_PRELOAD:-}:" in
-    *:libnss_wrapper.so:*) ;;
-    "::") export LD_PRELOAD="libnss_wrapper.so" ;;
-    *) export LD_PRELOAD="${LD_PRELOAD}:libnss_wrapper.so" ;;
-  esac
+  eval "$exports"
 }
 
 # Run a command with elevated privileges when possible.
@@ -132,31 +88,6 @@ check_home_access() {
   fi
   log "Cannot enter ${home}: make it readable and searchable by uid:gid $(id -u):$(id -g)"
   return 1
-}
-
-# The image keeps the Steam client state (~/.steam, ~/.local/share/Steam) as a read-only
-# template, and /home/steam is sticky and world-writable like /tmp. Each container copies the
-# template in, so the copy belongs to whatever uid:gid the container runs as, while the
-# image's own files stay writable only by steam.
-# Usage: seed_steam_home [template] [home]
-seed_steam_home() {
-  local template="${1:-/home/steam/.steam-template}"
-  local home="${2:-$HOME}"
-  [ -d "$template" ] || return 0
-
-  local entry name
-  for entry in "$template"/.[!.]* "$template"/*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    name="${entry##*/}"
-    if [ -e "${home}/${name}" ] || [ -L "${home}/${name}" ]; then
-      continue
-    fi
-    if ! cp -RP --preserve=mode,timestamps "$entry" "${home}/${name}" 2>/dev/null ||
-      ! chmod -R u+rwX "${home}/${name}" 2>/dev/null; then
-      log "Could not copy ${entry} into ${home}; SteamCMD cannot run. Make ${home} writable by uid:gid $(id -u):$(id -g)"
-      return 1
-    fi
-  done
 }
 
 setup_environment() {
@@ -320,9 +251,6 @@ check_memory() {
 
 # Main script execution
 main() {
-  # Provide virtual passwd/group entries when running as an arbitrary UID/GID
-  setup_nss_wrapper || true
-
   log "Valheim Server - $(date)"
   log "Initializing your container..."
 
@@ -330,8 +258,9 @@ main() {
   check_user_and_group
   check_home_access || exit 1
 
-  # Give this uid its own copy of the Steam state (any uid:gid, no shared group needed)
-  seed_steam_home || true
+  # Give this uid its own copy of the Steam state and, for a uid:gid the image does not
+  # know, a passwd/group entry through libnss_wrapper (any uid:gid works)
+  prepare_rootless_env || true
 
   # Set up environment (sources utils.sh)
   setup_environment

@@ -37,6 +37,12 @@ pub enum Commands {
     level: LevelArg,
   },
 
+  /// Prepares the environment for an arbitrary runtime uid:gid (hidden, used by the
+  /// entrypoint): seeds the Steam state into $HOME and synthesizes passwd/group entries
+  /// through libnss_wrapper. Prints `export` lines for `eval`; warnings go to stderr.
+  #[command(name = "rootless-env", hide = true)]
+  RootlessEnv,
+
   /// Initializes Odin with its configuration variables.
   Configure {
     /// Sets the name of the server, (Can be set with ENV variable NAME)

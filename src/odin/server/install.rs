@@ -95,6 +95,7 @@ pub fn install(app_id: i64) -> io::Result<ExitStatus> {
 
   // Preflight: ensure we can write to critical directories (fail fast if any are not writable)
   if let Err(e) = preflight_write_checks(staged_install) {
+    let e = preflight_failure_message(&e, crate::utils::rootless::runtime_ids().ok());
     error!("Preflight write check failed: {e}");
     return Err(io::Error::new(io::ErrorKind::PermissionDenied, e));
   }
@@ -287,7 +288,7 @@ fn staged_updates_enabled() -> bool {
 
 fn resolve_install_dir() -> String {
   if staged_updates_enabled() {
-    environment::fetch_var("STAGED_INSTALL_DIR", "/home/steam/.staging/valheim-pending")
+    staged_install_dir()
   } else {
     get_working_dir()
   }
@@ -576,7 +577,7 @@ fn clean_install_if_enabled() {
   }
 
   // Additionally clear Steam appcache to avoid stale state on clean installs
-  let appcache = Path::new("/home/steam/Steam").join("appcache");
+  let appcache = PathBuf::from(common_paths::steam_appcache_directory());
   if appcache.exists() {
     match std::fs::remove_dir_all(&appcache) {
       Ok(()) => info!(
@@ -638,17 +639,10 @@ fn clear_steam_cache_if_enabled() {
   }
 }
 
-/// Steam client cache directories that are safe to wipe wholesale.
+/// Steam client cache sub-directories that are safe to wipe wholesale.
 ///
-/// These live under Steam's own home directories and contain nothing the user
-/// owns, so the full sub-directory list is applied to each of them.
-const STEAM_CLIENT_CACHE_ROOTS: [&str; 4] = [
-  "/home/steam/Steam",
-  "/home/steam/.steam",
-  "/home/steam/.local/share/Steam",
-  "/home/steam/steamcmd",
-];
-
+/// They live under Steam's own home directories (`common_paths::steam_client_directories`)
+/// and contain nothing the user owns, so the full list is applied to each of them.
 const STEAM_CLIENT_CACHE_SUBDIRS: [&str; 7] = [
   "appcache",
   "depotcache",
@@ -694,7 +688,7 @@ fn clear_steam_cache() -> Result<Vec<String>, String> {
   let mut removed: Vec<String> = Vec::new();
   let mut errs: Vec<String> = Vec::new();
 
-  let client_paths: Vec<PathBuf> = STEAM_CLIENT_CACHE_ROOTS
+  let client_paths: Vec<PathBuf> = common_paths::steam_client_directories()
     .iter()
     .flat_map(|root| {
       STEAM_CLIENT_CACHE_SUBDIRS
@@ -790,24 +784,38 @@ pub(crate) fn reset_download_state(install_dir: &Path, app_id: i64) -> Result<Ve
   }
 }
 
+fn staged_install_dir() -> String {
+  environment::fetch_var(
+    "STAGED_INSTALL_DIR",
+    &format!("{}/valheim-pending", common_paths::staging_directory()),
+  )
+}
+
+/// Turns a failed write check into an actionable error: which uid:gid needs access, and
+/// where the supported layouts are documented.
+fn preflight_failure_message(error: &str, ids: Option<(u32, u32)>) -> String {
+  let who = ids
+    .map(|(uid, gid)| format!("uid:gid {uid}:{gid}"))
+    .unwrap_or_else(|| "the runtime user".to_string());
+  format!(
+    "{error}. The container runs as {who}, which must be able to write that path. Fix the volume's ownership (e.g. chown -R {}) or run as its owner; see docs/tutorials/rootless_design.md",
+    ids
+      .map(|(uid, gid)| format!("{uid}:{gid}"))
+      .unwrap_or_else(|| "<uid>:<gid>".to_string())
+  )
+}
+
 fn preflight_write_checks(staged_install: bool) -> Result<(), String> {
   let workdir = get_working_dir();
-  let paths = vec![
-    "/home/steam/Steam".to_string(),
-    "/home/steam/.steam".to_string(),
-    "/home/steam/.local/share/Steam".to_string(),
-    "/home/steam/steamcmd".to_string(),
+  let mut paths = common_paths::steam_client_directories().to_vec();
+  paths.extend([
     workdir,
-    "/home/steam/backups".to_string(),
+    common_paths::backups_directory(),
     "/tmp".to_string(),
-  ];
-  let mut paths = paths;
+  ]);
   if staged_install {
-    paths.push(environment::fetch_var(
-      "STAGED_INSTALL_DIR",
-      "/home/steam/.staging/valheim-pending",
-    ));
-    paths.push("/home/steam/.staging".to_string());
+    paths.push(staged_install_dir());
+    paths.push(common_paths::staging_directory());
   }
 
   write_checks(&paths)?;
@@ -917,7 +925,9 @@ fn collect_install_diagnostics(exit_code: Option<i32>) {
 
   let gb = 1024.0 * 1024.0 * 1024.0;
   info!("Collecting concise filesystem diagnostics...");
-  for p in [&workdir, "/home/steam/backups", "/home/steam/.steam", "/"] {
+  let backups = common_paths::backups_directory();
+  let steam_dir = format!("{}/.steam", common_paths::STEAM_HOME);
+  for p in [workdir.as_str(), &backups, &steam_dir, "/"] {
     if let Some(fs) = fs_usage_for(p) {
       info!(
         "Path {}: used={:.2}GiB ({:.1}%), avail={:.2}GiB, total={:.2}GiB | inodes used={}/{} ({:.1}%)",
@@ -957,7 +967,9 @@ fn log_space_overview() {
     sys.load_average_fifteen,
   );
 
-  for p in [&workdir, "/home/steam/backups", "/home/steam/.steam", "/"] {
+  let backups = common_paths::backups_directory();
+  let steam_dir = format!("{}/.steam", common_paths::STEAM_HOME);
+  for p in [workdir.as_str(), &backups, &steam_dir, "/"] {
     if let Some(fs) = fs_usage_for(p) {
       let line = format!(
         "Path {}: used={:.2}GiB ({:.1}%), avail={:.2}GiB, total={:.2}GiB | inodes used={}/{} ({:.1}%)",
@@ -995,6 +1007,18 @@ fn log_space_overview() {
 mod tests {
   use super::*;
   use std::env;
+
+  #[test]
+  fn preflight_failure_names_the_ids_and_the_doc() {
+    let msg =
+      preflight_failure_message("WRITE FAIL /home/steam/valheim: denied", Some((1002, 1001)));
+    assert!(msg.starts_with("WRITE FAIL /home/steam/valheim: denied."));
+    assert!(msg.contains("uid:gid 1002:1001"));
+    assert!(msg.contains("chown -R 1002:1001"));
+    assert!(msg.contains("docs/tutorials/rootless_design.md"));
+    let unknown = preflight_failure_message("x", None);
+    assert!(unknown.contains("the runtime user"));
+  }
   use std::fs;
   use tempfile::tempdir;
   use test_case::test_case;
