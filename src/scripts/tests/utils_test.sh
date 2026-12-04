@@ -155,5 +155,15 @@ for value in "" 0 false no n off maybe; do
   assert_eq "1" "$?" "is_truthy rejects '${value}'"
 done
 
+# --- default_owner_id ------------------------------------------------------
+
+assert_eq "1001" "$(default_owner_id 1001 1001)" "default_owner_id keeps an arbitrary uid"
+assert_eq "1000" "$(default_owner_id 2002 1000)" "default_owner_id keeps the runtime gid"
+assert_eq "1000" "$(default_owner_id 1000 1000)" "default_owner_id keeps the steam uid"
+# Root must not re-own volumes to 0:0; the image's steam user owns them, as with the
+# old baked-in PUID=1000/PGID=1000.
+assert_eq "1000" "$(default_owner_id 0 0)" "default_owner_id maps root's uid to steam"
+assert_eq "1000" "$(default_owner_id 0 1234)" "default_owner_id maps any gid to steam when running as root"
+
 printf '\n%d assertion(s), %d failure(s)\n' "$assertions" "$failures"
 [ "$failures" -eq 0 ]

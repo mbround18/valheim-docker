@@ -46,15 +46,16 @@ setup_nss_wrapper() {
     return 0
   fi
 
-  local passwd_file="${out_dir}/valheim-nss-passwd-${uid}"
-  local group_file="${out_dir}/valheim-nss-group-${gid}"
-
+  # mktemp names are unpredictable and created exclusively, so nothing planted at a
+  # guessable path in a shared /tmp can be written through.
+  local passwd_file group_file
   if [ "$need_passwd" -eq 1 ]; then
-    if ! {
-      cat "$src_passwd"
-      printf 'steam-%s:x:%s:%s:Steam User:%s:/bin/bash\n' "$uid" "$uid" "$gid" "${HOME:-/home/steam}"
-    } >"$passwd_file" 2>/dev/null; then
-      log "Could not write ${passwd_file}; getpwuid(${uid}) may fail"
+    if ! passwd_file="$(mktemp "${out_dir}/valheim-nss-passwd.XXXXXX" 2>/dev/null)" ||
+      ! {
+        cat "$src_passwd"
+        printf 'steam-%s:x:%s:%s:Steam User:%s:/bin/bash\n' "$uid" "$uid" "$gid" "${HOME:-/home/steam}"
+      } >"$passwd_file" 2>/dev/null; then
+      log "Could not write a passwd file in ${out_dir}; getpwuid(${uid}) may fail"
       return 1
     fi
     export NSS_WRAPPER_PASSWD="$passwd_file"
@@ -63,11 +64,12 @@ setup_nss_wrapper() {
   fi
 
   if [ "$need_group" -eq 1 ]; then
-    if ! {
-      cat "$src_group"
-      printf 'steam-%s:x:%s:\n' "$gid" "$gid"
-    } >"$group_file" 2>/dev/null; then
-      log "Could not write ${group_file}; getgrgid(${gid}) may fail"
+    if ! group_file="$(mktemp "${out_dir}/valheim-nss-group.XXXXXX" 2>/dev/null)" ||
+      ! {
+        cat "$src_group"
+        printf 'steam-%s:x:%s:\n' "$gid" "$gid"
+      } >"$group_file" 2>/dev/null; then
+      log "Could not write a group file in ${out_dir}; getgrgid(${gid}) may fail"
       return 1
     fi
     export NSS_WRAPPER_GROUP="$group_file"
@@ -120,6 +122,20 @@ check_user_and_group() {
 }
 
 # Function to set up the environment, including sourcing utility scripts and setting environment variables
+# /home/steam is mode 770 (steam:steam), so a runtime gid other than 1000 cannot enter
+# it and every script under it is out of reach. Fail with the fix instead of a trail of
+# "command not found" errors.
+# Usage: check_home_access [home]
+check_home_access() {
+  local home="${1:-/home/steam}"
+  if [ -x "$home" ] && [ -r "$home" ]; then
+    return 0
+  fi
+  log "Cannot enter ${home} as uid $(id -u) gid $(id -g). Run the container in the steam group:"
+  log "  user: \"$(id -u):1000\"  (Kubernetes: runAsGroup: 1000)"
+  return 1
+}
+
 setup_environment() {
   if [ -f "/home/steam/scripts/utils.sh" ]; then
     source "/home/steam/scripts/utils.sh"
@@ -289,13 +305,15 @@ main() {
 
   # Check current user and steam user details
   check_user_and_group
+  check_home_access || exit 1
 
-  # Default ownership targets to current runtime UID/GID when not explicitly set.
-  export PUID="${PUID:-$(id -u)}"
-  export PGID="${PGID:-$(id -g)}"
-
-  # Set up environment
+  # Set up environment (sources utils.sh)
   setup_environment
+
+  # Default ownership targets to the runtime UID/GID when not explicitly set
+  # (the steam user when running as root).
+  export PUID="${PUID:-$(default_owner_id "$(id -u)" "$(id -u)")}"
+  export PGID="${PGID:-$(default_owner_id "$(id -u)" "$(id -g)")}"
 
   # Verify the 64-bit SteamCMD opt-in can be honoured
   check_steamcmd_64bit || exit 1

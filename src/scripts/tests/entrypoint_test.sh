@@ -204,12 +204,26 @@ mkdir -p "$nss_root/out2"
   HOME="/home/steam" setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out2" 1001 1001
   printf '%s|%s|%s' "${LD_PRELOAD-}" "${NSS_WRAPPER_PASSWD-}" "${NSS_WRAPPER_GROUP-}"
 ) >"$nss_root/res2"
-assert_eq "libnss_wrapper.so|${nss_root}/out2/valheim-nss-passwd-1001|${nss_root}/out2/valheim-nss-group-1001" \
-  "$(cat "$nss_root/res2")" "setup_nss_wrapper exports wrapper vars for an unknown uid:gid"
-assert_contains "$(cat "$nss_root/out2/valheim-nss-passwd-1001")" "steam-1001:x:1001:1001:Steam User:/home/steam:/bin/bash" \
+IFS='|' read -r res_preload res_passwd res_group <"$nss_root/res2"
+assert_eq "libnss_wrapper.so" "$res_preload" "setup_nss_wrapper preloads libnss_wrapper for an unknown uid:gid"
+assert_contains "$res_passwd" "$nss_root/out2/valheim-nss-passwd." "setup_nss_wrapper writes passwd to a fresh file in the output dir"
+assert_contains "$res_group" "$nss_root/out2/valheim-nss-group." "setup_nss_wrapper writes group to a fresh file in the output dir"
+assert_contains "$(cat "$res_passwd" 2>/dev/null)" "steam-1001:x:1001:1001:Steam User:/home/steam:/bin/bash" \
   "setup_nss_wrapper writes synthetic passwd line"
-assert_contains "$(cat "$nss_root/out2/valheim-nss-group-1001")" "steam-1001:x:1001:" \
+assert_contains "$(cat "$res_passwd" 2>/dev/null)" "steam:x:1000:1000::/home/steam:/bin/bash" \
+  "setup_nss_wrapper keeps the existing passwd entries"
+assert_contains "$(cat "$res_group" 2>/dev/null)" "steam-1001:x:1001:" \
   "setup_nss_wrapper writes synthetic group line"
+
+# A file planted at a predictable name (or a symlink to one) must not be written through.
+mkdir -p "$nss_root/out4"
+printf 'planted\n' >"$nss_root/planted"
+ln -s "$nss_root/planted" "$nss_root/out4/valheim-nss-passwd-1001"
+(
+  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
+  setup_nss_wrapper "$fake_passwd" "$fake_group" "$nss_root/out4" 1001 1001
+)
+assert_eq "planted" "$(cat "$nss_root/planted")" "setup_nss_wrapper never writes through a pre-existing path"
 
 # Preserves an existing LD_PRELOAD entry, stays idempotent, and points
 # NSS_WRAPPER_GROUP at the source group file when only the uid is missing
@@ -224,6 +238,24 @@ mkdir -p "$nss_root/out3"
 ) >"$nss_root/res3"
 assert_eq "/opt/custom.so:libnss_wrapper.so|${fake_group}" "$(cat "$nss_root/res3")" \
   "setup_nss_wrapper appends to existing LD_PRELOAD idempotently and keeps source group file"
+
+# --- check_home_access -------------------------------------------------------
+
+home_root="$(mktemp -d)"
+mkdir -p "$home_root/ok"
+check_home_access "$home_root/ok" >/dev/null
+assert_eq "0" "$?" "check_home_access passes for an accessible home"
+
+# Root ignores permission bits, so the denied case is only meaningful for other uids.
+if [ "$(id -u)" -ne 0 ]; then
+  mkdir -p "$home_root/denied"
+  chmod 000 "$home_root/denied"
+  output="$(check_home_access "$home_root/denied")"
+  assert_eq "1" "$?" "check_home_access fails when the home cannot be entered"
+  assert_contains "$output" ':1000"' "check_home_access tells the user to run in group 1000"
+  chmod 755 "$home_root/denied"
+fi
+rm -rf "$home_root"
 
 # --- summary ---------------------------------------------------------------
 

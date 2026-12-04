@@ -9,6 +9,18 @@ is_truthy() {
   esac
 }
 
+# Default owner for files the container creates: the runtime id, so an arbitrary
+# `user:` owns its own files. Root is the exception: it keeps the image's steam user
+# (1000), as the old baked-in PUID/PGID did, so a root run never re-owns volumes to 0:0.
+# Usage: default_owner_id <runtime uid> <runtime uid or gid>
+default_owner_id() {
+  if [ "$1" -eq 0 ]; then
+    printf '1000'
+  else
+    printf '%s' "$2"
+  fi
+}
+
 # Function to log messages via `odin log` with optional prefix and level
 log() {
   local prefix="[Valheim]"
