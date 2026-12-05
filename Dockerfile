@@ -167,8 +167,7 @@ COPY --chmod=${EXPECTED_OCTAL} --chown=steam:${PGID} ./src/scripts/steam_bashrc.
 WORKDIR /home/steam/valheim
 
 # Expose the necessary ports
-EXPOSE 2456/udp 2457/udp 2458/udp
-EXPOSE 2456/tcp 2457/tcp 2458/tcp
+EXPOSE 2456/udp 2457/udp
 EXPOSE 3000/tcp
 
 # Healthcheck to ensure the Valheim server is running
