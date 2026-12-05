@@ -122,10 +122,15 @@ fn write_db_copy(src: &Path, extra: &str, out_dir: &Path, prefix: &str) -> io::R
   Ok(path)
 }
 
-/// Copies each top-level entry of `template` into `home` when `home` lacks it, or has it
-/// only as an empty directory (a fresh emptyDir or tmpfs mount, which is how a read-only
-/// root filesystem gets writable Steam state). Existing state is kept, so a container
-/// restart keeps SteamCMD's self-update.
+/// Written into a seeded directory once its copy is complete. A directory without it (an
+/// empty or `lost+found`-only mount point, or a copy cut short by a full disk or a kill)
+/// gets the template's missing entries filled in on the next start.
+pub const SEED_MARKER: &str = ".odin-seeded";
+
+/// Copies each top-level entry of `template` into `home`: entirely when `home` lacks it,
+/// and, for a directory without [`SEED_MARKER`], only the files it is missing. Nothing
+/// that exists is overwritten, so a container restart keeps SteamCMD's self-update. Every
+/// entry is tried; the error lists each one that failed.
 pub fn seed_home(template: &Path, home: &Path) -> io::Result<Vec<PathBuf>> {
   if !template.is_dir() {
     return Ok(Vec::new());
@@ -134,42 +139,64 @@ pub fn seed_home(template: &Path, home: &Path) -> io::Result<Vec<PathBuf>> {
   entries.sort_by_key(|e| e.file_name());
 
   let mut seeded = Vec::new();
+  let mut failures = Vec::new();
   for entry in entries {
     let target = home.join(entry.file_name());
-    match fs::symlink_metadata(&target) {
-      Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-      Ok(meta) if meta.is_dir() && fs::read_dir(&target)?.next().is_none() => {}
-      Ok(_) => continue,
-      Err(e) => return Err(e),
+    let is_dir = entry.file_type()?.is_dir();
+    let needed = match fs::symlink_metadata(&target) {
+      Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+      Ok(meta) if meta.is_dir() && is_dir => Ok(!target.join(SEED_MARKER).exists()),
+      Ok(_) => Ok(false),
+      Err(e) => Err(e),
+    };
+    let result = needed.and_then(|needed| {
+      if !needed {
+        return Ok(false);
+      }
+      copy_tree(&entry.path(), &target)?;
+      if is_dir {
+        fs::write(target.join(SEED_MARKER), "")?;
+      }
+      Ok(true)
+    });
+    match result {
+      Ok(true) => seeded.push(target),
+      Ok(false) => {}
+      Err(e) => failures.push(format!(
+        "copying {} to {}: {e}",
+        entry.path().display(),
+        target.display()
+      )),
     }
-    copy_tree(&entry.path(), &target).map_err(|e| {
-      io::Error::new(
-        e.kind(),
-        format!(
-          "copying {} to {}: {e}",
-          entry.path().display(),
-          target.display()
-        ),
-      )
-    })?;
-    seeded.push(target);
   }
-  Ok(seeded)
+  if failures.is_empty() {
+    Ok(seeded)
+  } else {
+    Err(io::Error::other(failures.join("; ")))
+  }
 }
 
-/// Copies a tree, keeping symlinks as symlinks and giving the owner write access to the
-/// copy (`chmod u+rwX`), since the template itself is read-only.
+/// Copies a tree, keeping symlinks as symlinks and giving the owner write access to what
+/// it creates (`chmod u+rwX`), since the template itself is read-only. Anything that
+/// already exists at the destination is left as it is.
 fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
   let meta = fs::symlink_metadata(src)?;
   let file_type = meta.file_type();
-  if file_type.is_symlink() {
-    symlink(fs::read_link(src)?, dst)
-  } else if file_type.is_dir() {
-    // An existing (empty) mount point is not ours to chmod; a directory we create is.
-    let created = match fs::create_dir(dst) {
-      Ok(()) => true,
-      Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dst.is_dir() => false,
-      Err(e) => return Err(e),
+  let existing = fs::symlink_metadata(dst).ok();
+  if file_type.is_dir() {
+    // An existing directory (a mount point, or a partial copy) is not ours to chmod.
+    let created = match existing {
+      None => {
+        fs::create_dir(dst)?;
+        true
+      }
+      Some(m) if m.is_dir() => false,
+      Some(_) => {
+        return Err(io::Error::new(
+          io::ErrorKind::AlreadyExists,
+          format!("{} is not a directory", dst.display()),
+        ))
+      }
     };
     for entry in fs::read_dir(src)? {
       let entry = entry?;
@@ -179,6 +206,10 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
       fs::set_permissions(dst, owner_writable(meta.mode(), true))?;
     }
     Ok(())
+  } else if existing.is_some() {
+    Ok(())
+  } else if file_type.is_symlink() {
+    symlink(fs::read_link(src)?, dst)
   } else {
     fs::copy(src, dst)?;
     fs::set_permissions(dst, owner_writable(meta.mode(), false))
@@ -270,6 +301,25 @@ mod tests {
   struct Fixture {
     _dir: TempDir,
     paths: RootlessPaths,
+  }
+
+  // The template is made read-only like the image's; give write access back so TempDir
+  // can delete it.
+  impl Drop for Fixture {
+    fn drop(&mut self) {
+      fn writable(path: &Path) {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+          return;
+        };
+        if meta.is_dir() {
+          let _ = fs::set_permissions(path, fs::Permissions::from_mode(meta.mode() | 0o700));
+          for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            writable(&entry.path());
+          }
+        }
+      }
+      writable(self._dir.path());
+    }
   }
 
   fn fixture() -> Fixture {
@@ -467,6 +517,59 @@ mod tests {
       .home
       .join(".local/share/Steam/steamcmd/steamcmd.sh")
       .exists());
+  }
+
+  #[test]
+  fn seed_home_completes_a_partial_copy_without_overwriting() {
+    let f = fixture();
+    // A first start cut short: the script landed, linux32 did not, and no marker.
+    let steamcmd = f.paths.home.join(".local/share/Steam/steamcmd");
+    fs::create_dir_all(&steamcmd).unwrap();
+    fs::write(steamcmd.join("steamcmd.sh"), "updated").unwrap();
+    let seeded = seed_home(&f.paths.template, &f.paths.home).unwrap();
+    assert!(seeded.contains(&f.paths.home.join(".local")));
+    assert!(
+      steamcmd.join("linux32").is_dir(),
+      "missing entries are filled in"
+    );
+    assert_eq!(
+      fs::read_to_string(steamcmd.join("steamcmd.sh")).unwrap(),
+      "updated",
+      "existing files are kept"
+    );
+    assert!(f.paths.home.join(".local").join(SEED_MARKER).exists());
+  }
+
+  #[test]
+  fn seed_home_fills_a_volume_with_lost_and_found() {
+    let f = fixture();
+    fs::create_dir_all(f.paths.home.join(".local/lost+found")).unwrap();
+    seed_home(&f.paths.template, &f.paths.home).unwrap();
+    assert!(f
+      .paths
+      .home
+      .join(".local/share/Steam/steamcmd/steamcmd.sh")
+      .exists());
+  }
+
+  #[test]
+  fn seed_home_tries_every_entry_and_reports_each_failure() {
+    let f = fixture();
+    // `.local` sorts first and cannot be filled (a read-only mount, say); `.steam` can.
+    let local = f.paths.home.join(".local");
+    fs::create_dir(&local).unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(local.join("probe"), "x").is_ok() {
+      return; // running as root, which ignores permission bits
+    }
+    let err = seed_home(&f.paths.template, &f.paths.home).unwrap_err();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(err.to_string().contains(".local"), "{err}");
+    assert!(
+      f.paths.home.join(".steam/sdk32").symlink_metadata().is_ok(),
+      "entries after the failing one are still seeded"
+    );
+    assert!(f.paths.home.join(".steam").join(SEED_MARKER).exists());
   }
 
   #[test]

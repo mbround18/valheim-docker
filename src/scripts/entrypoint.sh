@@ -77,7 +77,6 @@ check_user_and_group() {
   fi
 }
 
-# Function to set up the environment, including sourcing utility scripts and setting environment variables
 # A user-mounted /home/steam can still shut the runtime uid out. Fail with the fix instead
 # of a trail of "command not found" errors.
 # Usage: check_home_access [home]
@@ -90,6 +89,7 @@ check_home_access() {
   return 1
 }
 
+# Function to set up the environment, including sourcing utility scripts and setting environment variables
 setup_environment() {
   if [ -f "/home/steam/scripts/utils.sh" ]; then
     source "/home/steam/scripts/utils.sh"
@@ -194,14 +194,16 @@ setup_filesystem() {
   run_privileged_or_warn usermod -d /home/steam steam
 }
 
-# Validate that key runtime paths are writable for the current user.
+# Validate that key runtime paths are writable for the current user. $HOME is left out:
+# on a read-only root filesystem it is not writable by design, and `odin rootless-env`
+# already warns when the Steam state cannot be seeded into it.
 validate_runtime_paths() {
   local path
-  for path in "$HOME" "$GAME_LOCATION" "$SAVE_LOCATION" "$MODS_LOCATION" "$BACKUP_LOCATION" /tmp; do
+  for path in "$GAME_LOCATION" "$SAVE_LOCATION" "$MODS_LOCATION" "$BACKUP_LOCATION" /tmp; do
     mkdir -p "$path" 2>/dev/null || true
     if [ ! -w "$path" ]; then
       log "Path is not writable by runtime user: $path"
-      log "If you run with a custom user, ensure mounted volumes and /home/steam are writable by uid:gid $(id -u):$(id -g)"
+      log "If you run with a custom user, ensure mounted volumes are writable by uid:gid $(id -u):$(id -g)"
     fi
   done
 }

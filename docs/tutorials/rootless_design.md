@@ -78,6 +78,7 @@ paths it writes, and it seeds the empty `.steam` and `.local` mounts at startup:
 | `/home/steam/backups`                          | backups                  | volume                |
 | `/home/steam/.steam`, `/home/steam/.local`     | SteamCMD and its updates | `tmpfs` or `emptyDir` |
 | `/tmp`                                         | passwd entry, temp files | `tmpfs` or `emptyDir` |
+| `/home/steam/.staging`                         | staged updates           | volume or `emptyDir`  |
 
 ```yaml
 services:
@@ -99,6 +100,12 @@ Set the tmpfs `uid`/`gid` to the ids the container runs as, and keep `exec` on `
 `.local`: Docker mounts a tmpfs `noexec` by default, and SteamCMD runs from there. In
 Kubernetes, an `emptyDir` with `fsGroup` set does the same. Do not mount over `/home/steam`
 itself: the scripts and the Steam template live there.
+
+`/home/steam/.staging` is only needed with `STAGED_UPDATES=1`. An image built with
+`STEAMCMD_64BIT_BINARIES=1` may also carry `Steam` and `steamcmd` in its template; mount
+those under `/home/steam` the same way as `.steam` and `.local`. A mount that is not empty
+(an ext4 volume's `lost+found`, or a copy cut short) gets only the missing files, and
+existing ones are kept.
 
 ## Migration Checklist
 
