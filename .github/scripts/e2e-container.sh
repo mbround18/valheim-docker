@@ -13,6 +13,11 @@
 #   D. Legacy user 111:1000 on a 111-owned volume still boots. That needs the
 #      group-writable steamcmd dirs and the steam-legacy passwd entry; without a passwd
 #      entry the Valheim server segfaults at startup.
+#   E. An arbitrary uid:gid (1002:1001) the image knows nothing about boots: entrypoint.sh
+#      gives it a passwd entry through libnss_wrapper and its own copy of the Steam state
+#      (#1604).
+#   F. The same uid:gid with a read-only root filesystem and the writable mounts
+#      docs/tutorials/rootless_design.md lists: the Steam state is seeded into tmpfs mounts.
 #
 # Usage: .github/scripts/e2e-container.sh <image>
 #   WORKDIR=<dir>  use this directory for the volumes (default: a fresh temp dir)
@@ -79,13 +84,14 @@ trap finish EXIT
 
 start() {
   local user="$1"
+  shift
   stop
   # A stale server log would satisfy wait_connected before the new server starts, and a
   # stale events file would be replayed from the top by the new `odin logs --watch`.
   as_root 'rm -f /w/server/logs/valheim_server.log /w/server/logs/e2e_events.log'
   docker run -d --name "${NAME}" --user "${user}" --security-opt no-new-privileges \
     -e NAME=ValheimE2E -e PASSWORD=valheime2e1 -e PUBLIC=0 -e TYPE=Vanilla -e HTTP_PORT=3000 \
-    -p 127.0.0.1::3000 \
+    -p 127.0.0.1::3000 "$@" \
     -v "${SERVER}:/home/steam/valheim" \
     -v "${SAVES}:/home/steam/.config/unity3d/IronGate/Valheim" \
     -v "${BACKUPS}:/home/steam/backups" \
@@ -196,6 +202,21 @@ as_root 'chown -R 111:1000 /w/server /w/saves /w/backups'
 start 111:1000
 check "D server connects as legacy 111:1000" wait_connected 900
 check "D runtime uid is 111" sh -c "docker logs '${NAME}' 2>&1 | grep -q 'Runtime uid: 111'"
+
+echo "=== E. arbitrary uid:gid 1002:1001, unknown to the image"
+stop
+as_root 'chown -R 1002:1001 /w/server /w/saves /w/backups'
+start 1002:1001
+check "E server connects as arbitrary 1002:1001" wait_connected 900
+check "E server got a passwd entry through libnss_wrapper" \
+  in_container 'pid=$(pgrep -f valheim_server.x86_64 | head -1); tr "\0" "\n" </proc/$pid/environ | grep -q "^LD_PRELOAD=.*libnss_wrapper.so"'
+
+echo "=== F. read-only root filesystem as 1002:1001"
+start 1002:1001 --read-only --tmpfs /tmp \
+  --tmpfs /home/steam/.steam:exec,uid=1002,gid=1001 \
+  --tmpfs /home/steam/.local:exec,uid=1002,gid=1001
+check "F server connects with a read-only root filesystem" wait_connected 900
+check "F root filesystem is read-only" in_container '! touch /home/steam/.permcheck 2>/dev/null'
 
 echo
 echo "RESULT: ${pass} passed, ${fail} failed"

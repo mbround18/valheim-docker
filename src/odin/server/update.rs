@@ -202,8 +202,9 @@ fn get_latest_build_id() -> String {
   // Remove the cached file to force an updated response. This is done because `steamcmd` seems to
   // refuse to update information before querying the app_info even with `+app_info_update 1` or
   // `+@bCSForceNoCache 1`
-  let app_info_file = Path::new("/home/steam/Steam/appcache/appinfo.vdf");
-  fs::remove_file(app_info_file).unwrap_or_else(|e| match e.kind() {
+  let app_info_file =
+    Path::new(&crate::utils::common_paths::steam_appcache_directory()).join("appinfo.vdf");
+  fs::remove_file(&app_info_file).unwrap_or_else(|e| match e.kind() {
     // AOK if it doesn't exist
     ErrorKind::NotFound => {}
     err_kind => {

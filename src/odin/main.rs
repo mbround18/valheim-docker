@@ -84,6 +84,27 @@ async fn handle_commands(cli: Cli) {
       LevelArg::Debug => println!("DEBUG odin: {message}"),
       LevelArg::Trace => println!("TRACE odin: {message}"),
     },
+    Commands::RootlessEnv => {
+      use crate::utils::rootless;
+      // Only `export` lines may reach stdout: the entrypoint evaluates it.
+      let (uid, gid) = match rootless::runtime_ids() {
+        Ok(ids) => ids,
+        Err(e) => {
+          eprintln!("rootless-env: cannot read the runtime uid:gid: {e}");
+          return;
+        }
+      };
+      let env = rootless::prepare(
+        &rootless::RootlessPaths::default(),
+        uid,
+        gid,
+        &std::env::var("LD_PRELOAD").unwrap_or_default(),
+      );
+      for warning in &env.warnings {
+        eprintln!("WARN odin: {warning}");
+      }
+      print!("{}", rootless::export_lines(&env.exports));
+    }
     Commands::Configure {
       name,
       public,

@@ -61,20 +61,21 @@ install_bepinex() {
 # Navigate to the Valheim directory or exit if it fails
 cd /home/steam/valheim
 
-# Default to runtime UID/GID when env vars are not explicitly set
-export PUID="${PUID:-$(id -u)}"
-export PGID="${PGID:-$(id -g)}"
-STEAM_UID="${PUID}"
-STEAM_GID="${PGID}"
-
 # Source utility scripts if they exist
 [ -f "/home/steam/scripts/utils.sh" ] && source "/home/steam/scripts/utils.sh"
+
+# Default to runtime UID/GID when env vars are not explicitly set (the steam user when
+# running as root)
+export PUID="${PUID:-$(default_owner_id "$(id -u)" "$(id -u)")}"
+export PGID="${PGID:-$(default_owner_id "$(id -u)" "$(id -g)")}"
+STEAM_UID="${PUID}"
+STEAM_GID="${PGID}"
 
 # Source environment variables if env.sh exists
 [ -f "/env.sh" ] && source "/env.sh"
 
-# Warn if running as root
-if [ "${STEAM_UID}" -eq 0 ] || [ "${STEAM_GID}" -eq 0 ]; then
+# Warn if running as root (by the runtime uid too: PUID defaults to 1000 for root)
+if [ "$(id -u)" -eq 0 ] || [ "${STEAM_UID}" -eq 0 ] || [ "${STEAM_GID}" -eq 0 ]; then
   log "WARNING: You should not run the server as root! Please use a non-root user!"
 fi
 
