@@ -244,3 +244,8 @@
 ## v3.8.15 (2026-12-02)
 
 - chore(deps): update rust crate zip to v9.0.5 [security] (#1591)
+
+## v3.9.0 (2026-12-05)
+
+- chore(odin): drop unused notify and json-patch dependencies (#1603)
+- feat(rootless): support arbitrary non-root UIDs via libnss_wrapper (#1605)
