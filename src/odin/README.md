@@ -124,10 +124,8 @@ rate limit. Use the download pool settings above for throttling, not authenticat
 
 1. Install Rust & git
 2. Clone the repo
-3. `cargo install cargo-make`
-4. `makers -e production release`
-5. `chmod +x ./target/debug/odin`
-6. Copy `./target/debug/odin` to `/usr/local/bin`
+3. `cargo build --release --bin odin` (or `make release-odin`)
+4. Copy `./target/release/odin` to `/usr/local/bin`
 
 ## Usage
 
@@ -188,6 +186,61 @@ odin jobs
 ```
 
 This scheduler handles `AUTO_UPDATE`, `AUTO_BACKUP`, and `SCHEDULED_RESTART` schedules and replaces container cron usage.
+
+### Configure
+
+Writes the start parameters to `ODIN_CONFIG_FILE` so `odin start` can launch the server.
+Every flag can also come from its environment variable (`NAME`, `PORT`, `WORLD`, `PASSWORD`,
+`PUBLIC`, `MODIFIERS`, `PRESET`, `SET_KEY`).
+
+```sh
+odin configure --name "My Server" --world Dedicated --password "change me"
+```
+
+### Update
+
+```sh
+odin update          # update if a new version is available, restarting a running server
+odin update --check  # exit 0 if an update is available, 10 if up to date
+odin update --force  # update even if no new version is detected
+```
+
+### Backup
+
+```sh
+odin backup /home/steam/.config/unity3d/IronGate/Valheim /home/steam/backups/manual.tar.gz
+```
+
+### Install Mods
+
+```sh
+odin mod:install https://example.com/SomeMod.zip
+odin mod:install --from-var   # install everything listed in MODS
+```
+
+See [Getting Started with Mods](../../docs/tutorials/getting_started_with_mods.md) for the
+`MODS` format and the supported sources.
+
+### Notify
+
+Sends a test notification to your webhook. See [Webhooks](../../docs/webhooks.md).
+
+```sh
+odin notify --title "Hello" --message "Testing" --webhook-url "https://discord.com/api/webhooks/..."
+```
+
+### Logs
+
+```sh
+odin logs --lines 50  # print the last 50 lines of the server logs
+odin logs --watch     # follow the logs
+```
+
+### About
+
+```sh
+odin about
+```
 
 ## Systemd service
 

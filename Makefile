@@ -46,7 +46,7 @@ docker-dev: setup ## Build and start docker services (dev)
 smoke-rootless: setup ## Smoke test container startup as default user and explicit 1000:1000
 	@bash ./.github/scripts/smoke-rootless-users.sh
 
-check-image-permissions: ## Check IMAGE=<valheim image> has accounts for, and is writable by, uid 1000 and legacy 111
+check-image-permissions: ## Check IMAGE=<valheim image> works for uid 1000, legacy 111, arbitrary uid:gid and a read-only rootfs
 	@bash ./.github/scripts/check-image-permissions.sh "$(IMAGE)"
 
 e2e-container: ## Boot IMAGE=<valheim image> for real (downloads ~2 GB): users, player presence via Huginn
