@@ -150,7 +150,7 @@ See the full guide: docs/tutorials/getting_started_with_mods.md
 
 | Variable                        | Default                                | Required | Description                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------- | -------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PORT                            | `2456`                                 | TRUE     | Sets the port your server will listen on. Take note it will also listen on +2 (e.g., 2456, 2457, 2458)                                                                                                                                                                                                                                    |
+| PORT                            | `2456`                                 | TRUE     | Sets the port your server will listen on. The server uses `PORT` and `PORT + 1` over UDP (2456-2457 by default), so forward or publish both. With `ENABLE_CROSSPLAY=1` traffic goes through a relay and no port forwarding is needed. The port still tells apart several servers on one public IP.                                        |
 | APPID                           | `896660`                               | FALSE    | Steam App ID exported for server startup compatibility. Override only if you know exactly why you need to.                                                                                                                                                                                                                                |
 | NAME                            | `Valheim Docker`                       | TRUE     | The name of your server! Make it fun and unique!                                                                                                                                                                                                                                                                                          |
 | WORLD                           | `Dedicated`                            | TRUE     | This is used to generate the name of your world.                                                                                                                                                                                                                                                                                          |
@@ -289,7 +289,6 @@ services:
     ports:
       - "2456:2456/udp"
       - "2457:2457/udp"
-      - "2458:2458/udp"
     environment:
       PORT: 2456
       NAME: "Created With Valheim Docker"
@@ -313,7 +312,6 @@ services:
     ports:
       - "2456:2456/udp"
       - "2457:2457/udp"
-      - "2458:2458/udp"
     environment:
       PORT: 2456
       NAME: "Created With Valheim Docker"

@@ -60,7 +60,7 @@ services:
       - ./server:/home/steam/valheim
       - ./backups:/home/steam/backups
     ports:
-      - "2456-2458:2456-2458/udp"
+      - "2456-2457:2456-2457/udp"
     restart: unless-stopped
 ```
 
