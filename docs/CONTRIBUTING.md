@@ -28,6 +28,12 @@ Below are the most commonly used targets and concise guidance.
 - **`make access`**: Get a shell in the `valheim` container as user `steam`.
 - **`make access-admin`**: Get a shell in the `valheim` container as root/admin.
 - **`make release`**: Build release binaries
+- **`make paws-ci`**: Run Rust fmt, clippy, build and test exactly as CI does, through [paws](https://github.com/mbround18/paws).
+- **`make paws-docker`**: Build the images as CI does, without pushing. `TARGET=odin` or `TARGET=valheim` builds just one.
+- **`make paws-release-dry-run`**: Build and smoke-test the release binaries without uploading.
+- **`make check-image-permissions IMAGE=<image>`**: Check a built image works for uid 1000, legacy uid 111, and arbitrary uid:gid pairs, including a read-only root filesystem. No game download.
+- **`make e2e-container IMAGE=<image>`**: Boot the image for real (downloads about 2 GB) and test users, player presence through Huginn, and the read-only root filesystem.
+- **`make smoke-rootless`**: Smoke test container startup as the default user and as `1000:1000`.
 
 ## Recommended workflow
 
