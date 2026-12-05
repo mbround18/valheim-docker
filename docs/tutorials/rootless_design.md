@@ -43,10 +43,14 @@ id -u
 id -g
 ```
 
-If the values are not `1000:1000`, still run the container as `1000:1000`: the server only
-starts under a uid that has an account in the image (see
-[below](#upgrading-from-images-where-steam-was-uid-111)). Give your host user access to the
-volumes through the group instead; see [Group File System Access](./group_file_system_access.md).
+Any uid:gid works, for example `user: "1002:1001"`. Make sure your mounted volume
+directories are writable by it. At startup the entrypoint gives a uid that has no account
+in the image a passwd entry through `libnss_wrapper`, so the server starts without a
+custom `/etc/passwd` bind mount. It also copies the image's Steam state into
+`/home/steam` for that uid, so SteamCMD can update itself without sharing a group with
+the image.
+
+If you prefer multiple host users to share access to the volumes, see [Group File System Access](./group_file_system_access.md).
 
 ## What Happens When a Volume Is Not Writable
 
@@ -57,6 +61,51 @@ matters: the Valheim server itself keeps running when it cannot save, logging
 `Error saving world!` on every save interval while the world on disk (and every backup taken
 from it) stays stale. Fix the ownership of the mounted volumes rather than working around the
 check.
+
+The error names the uid:gid the container runs as, so the fix is a `chown -R` of that
+volume to those ids, or running as the volume's owner.
+
+## Read-Only Root Filesystem
+
+With `readOnlyRootFilesystem: true` (Kubernetes) or `read_only: true` (Compose), the
+container cannot copy its Steam state into `/home/steam`. Give it writable mounts for the
+paths it writes, and it seeds the empty `.steam` and `.local` mounts at startup:
+
+| Path                                           | Holds                    | Mount                 |
+| ---------------------------------------------- | ------------------------ | --------------------- |
+| `/home/steam/valheim`                          | the game install         | volume                |
+| `/home/steam/.config/unity3d/IronGate/Valheim` | worlds                   | volume                |
+| `/home/steam/backups`                          | backups                  | volume                |
+| `/home/steam/.steam`, `/home/steam/.local`     | SteamCMD and its updates | `tmpfs` or `emptyDir` |
+| `/tmp`                                         | passwd entry, temp files | `tmpfs` or `emptyDir` |
+| `/home/steam/.staging`                         | staged updates           | volume or `emptyDir`  |
+
+```yaml
+services:
+  valheim:
+    image: mbround18/valheim:3
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/steam/.steam:exec,uid=1000,gid=1000
+      - /home/steam/.local:exec,uid=1000,gid=1000
+    volumes:
+      - ./valheim/server:/home/steam/valheim
+      - ./valheim/saves:/home/steam/.config/unity3d/IronGate/Valheim
+      - ./valheim/backups:/home/steam/backups
+```
+
+Set the tmpfs `uid`/`gid` to the ids the container runs as, and keep `exec` on `.steam` and
+`.local`: Docker mounts a tmpfs `noexec` by default, and SteamCMD runs from there. In
+Kubernetes, an `emptyDir` with `fsGroup` set does the same. Do not mount over `/home/steam`
+itself: the scripts and the Steam template live there.
+
+`/home/steam/.staging` is only needed with `STAGED_UPDATES=1`. An image built with
+`STEAMCMD_64BIT_BINARIES=1` may also carry `Steam` and `steamcmd` in its template; mount
+those under `/home/steam` the same way as `.steam` and `.local`. A mount that is not empty
+(an ext4 volume's `lost+found`, or a copy cut short) gets only the missing files, and
+existing ones are kept.
 
 ## Migration Checklist
 
@@ -91,9 +140,6 @@ What that means for an existing server:
 sudo chown -R 1000:1000 ./valheim ./saves ./backups
 ```
 
-> **Only uids `1000` and `111` can run the server.** The Valheim server crashes at
-> startup (a segfault in its PlayFab logger) when the container's uid has no account in
-> the image, so a `user:` such as `1001:1001` fails even when every volume is writable.
-> If your host user is not `1000`, keep `user: "1000:1000"` and give your host user
-> access to the volumes through the group instead; see
-> [Group File System Access](./group_file_system_access.md).
+> **Any non-root uid:gid works.** Run as `user: "<uid>:<gid>"` (or `runAsUser` and
+> `runAsGroup`) and make the volumes writable by it. Running as root keeps volumes owned
+> by `1000:1000` unless `PUID`/`PGID` say otherwise.

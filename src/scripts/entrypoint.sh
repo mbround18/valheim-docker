@@ -24,6 +24,22 @@ runtime_user_label() {
   fi
 }
 
+# Lets the container run as any uid:gid (see docs/tutorials/rootless_design.md).
+# `odin rootless-env` copies the image's read-only Steam template into $HOME for this uid,
+# and, when the uid or gid has no passwd/group entry, synthesizes one through libnss_wrapper:
+# the Valheim server segfaults at startup (in PlayFab's logger) when getpwuid(getuid())
+# returns NULL. It prints `export` lines (NSS_WRAPPER_PASSWD, NSS_WRAPPER_GROUP,
+# LD_PRELOAD) and reports problems on stderr; evaluating them here makes every later
+# process inherit them.
+prepare_rootless_env() {
+  local exports
+  if ! exports="$(odin rootless-env)"; then
+    log "odin rootless-env failed; continuing without libnss_wrapper or a seeded Steam home"
+    return 1
+  fi
+  eval "$exports"
+}
+
 # Run a command with elevated privileges when possible.
 # If elevation is not available (common in explicit rootless user mode),
 # return non-zero and let the caller decide whether to skip.
@@ -59,6 +75,18 @@ check_user_and_group() {
   else
     log "Steam user entry not found in /etc/passwd"
   fi
+}
+
+# A user-mounted /home/steam can still shut the runtime uid out. Fail with the fix instead
+# of a trail of "command not found" errors.
+# Usage: check_home_access [home]
+check_home_access() {
+  local home="${1:-/home/steam}"
+  if [ -x "$home" ] && [ -r "$home" ]; then
+    return 0
+  fi
+  log "Cannot enter ${home}: make it readable and searchable by uid:gid $(id -u):$(id -g)"
+  return 1
 }
 
 # Function to set up the environment, including sourcing utility scripts and setting environment variables
@@ -166,14 +194,16 @@ setup_filesystem() {
   run_privileged_or_warn usermod -d /home/steam steam
 }
 
-# Validate that key runtime paths are writable for the current user.
+# Validate that key runtime paths are writable for the current user. $HOME is left out:
+# on a read-only root filesystem it is not writable by design, and `odin rootless-env`
+# already warns when the Steam state cannot be seeded into it.
 validate_runtime_paths() {
   local path
-  for path in "$HOME" "$GAME_LOCATION" "$SAVE_LOCATION" "$MODS_LOCATION" "$BACKUP_LOCATION" /tmp; do
+  for path in "$GAME_LOCATION" "$SAVE_LOCATION" "$MODS_LOCATION" "$BACKUP_LOCATION" /tmp; do
     mkdir -p "$path" 2>/dev/null || true
     if [ ! -w "$path" ]; then
       log "Path is not writable by runtime user: $path"
-      log "If you run with a custom user, ensure mounted volumes and /home/steam are writable by uid:gid $(id -u):$(id -g)"
+      log "If you run with a custom user, ensure mounted volumes are writable by uid:gid $(id -u):$(id -g)"
     fi
   done
 }
@@ -228,13 +258,19 @@ main() {
 
   # Check current user and steam user details
   check_user_and_group
+  check_home_access || exit 1
 
-  # Default ownership targets to current runtime UID/GID when not explicitly set.
-  export PUID="${PUID:-$(id -u)}"
-  export PGID="${PGID:-$(id -g)}"
+  # Give this uid its own copy of the Steam state and, for a uid:gid the image does not
+  # know, a passwd/group entry through libnss_wrapper (any uid:gid works)
+  prepare_rootless_env || true
 
-  # Set up environment
+  # Set up environment (sources utils.sh)
   setup_environment
+
+  # Default ownership targets to the runtime UID/GID when not explicitly set
+  # (the steam user when running as root).
+  export PUID="${PUID:-$(default_owner_id "$(id -u)" "$(id -u)")}"
+  export PGID="${PGID:-$(default_owner_id "$(id -u)" "$(id -g)")}"
 
   # Verify the 64-bit SteamCMD opt-in can be honoured
   check_steamcmd_64bit || exit 1

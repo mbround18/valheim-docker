@@ -174,6 +174,58 @@ output="$(repair_steamcmd_seed "$broken" "$seed_root/nope")"
 assert_eq "1" "$?" "repair_steamcmd_seed fails when the packaged copy is unavailable"
 assert_contains "$output" "Could not re-seed" "repair_steamcmd_seed explains a failed repair"
 
+# --- prepare_rootless_env ----------------------------------------------------
+# The logic lives in `odin rootless-env` (unit tests in src/odin/utils/rootless.rs);
+# these check the shim evaluates its output and survives its failure.
+
+(
+  unset LD_PRELOAD NSS_WRAPPER_PASSWD NSS_WRAPPER_GROUP
+  odin() {
+    [ "$1" = rootless-env ] || return 99
+    printf "export NSS_WRAPPER_PASSWD='/tmp/a b'\nexport LD_PRELOAD='x.so:libnss_wrapper.so'\n"
+  }
+  prepare_rootless_env
+  printf '%s|%s|%s' "$?" "${NSS_WRAPPER_PASSWD-}" "${LD_PRELOAD-}"
+) >"$seed_root/shim1"
+assert_eq "0|/tmp/a b|x.so:libnss_wrapper.so" "$(cat "$seed_root/shim1")" \
+  "prepare_rootless_env exports what odin rootless-env prints"
+
+(
+  unset LD_PRELOAD
+  odin() {
+    if [ "$1" = rootless-env ]; then
+      echo "export LD_PRELOAD=bad"
+      return 1
+    fi
+    echo "$*"
+  }
+  output="$(prepare_rootless_env)"
+  printf '%s|%s|%s' "$?" "${LD_PRELOAD-}" "$output"
+) >"$seed_root/shim2"
+assert_contains "$(cat "$seed_root/shim2")" "1||" "prepare_rootless_env exports nothing when odin fails"
+assert_contains "$(cat "$seed_root/shim2")" "rootless-env failed" "prepare_rootless_env logs the failure"
+
+# --- check_home_access -------------------------------------------------------
+
+home_root="$(mktemp -d)"
+mkdir -p "$home_root/ok"
+check_home_access "$home_root/ok" >/dev/null
+assert_eq "0" "$?" "check_home_access passes for an accessible home"
+
+# Root ignores permission bits, so the denied case is only meaningful for other uids.
+if [ "$(id -u)" -ne 0 ]; then
+  mkdir -p "$home_root/denied"
+  chmod 000 "$home_root/denied"
+  output="$(check_home_access "$home_root/denied")"
+  assert_eq "1" "$?" "check_home_access fails when the home cannot be entered"
+  assert_contains "$output" "$(id -u):$(id -g)" "check_home_access names the uid:gid that needs access"
+  chmod 755 "$home_root/denied"
+fi
+rm -rf "$home_root"
+
+chmod -R u+w "$seed_root"
+rm -rf "$seed_root"
+
 # --- summary ---------------------------------------------------------------
 
 printf '\n%d assertions, %d failures\n' "$assertions" "$failures"

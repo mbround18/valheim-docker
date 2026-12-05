@@ -8,8 +8,6 @@ use std::{
   time::Duration,
 };
 
-const STEAMCMD_EXE: &str = "/home/steam/steamcmd/steamcmd.sh";
-
 #[derive(Debug, Clone, Copy)]
 struct RetryConfig {
   attempts: u32,
@@ -57,8 +55,9 @@ fn find_steamcmd() -> Command {
     steamcmd
   } else {
     error!("Checking for script under steam user.");
-    if let Some(steamcmd) = find_command(STEAMCMD_EXE) {
-      info!("Using steamcmd script at {STEAMCMD_EXE}");
+    let script = crate::utils::common_paths::steamcmd_script();
+    if let Some(steamcmd) = find_command(&script) {
+      info!("Using steamcmd script at {script}");
       steamcmd
     } else {
       error!("\nSteamCMD Executable Not Found! \nPlease install steamcmd... \nhttps://developer.valvesoftware.com/wiki/SteamCMD\n");

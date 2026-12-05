@@ -5,6 +5,7 @@ pub mod fetch_public_ip_address;
 pub mod fs;
 pub mod http_pool;
 pub mod parse_truthy;
+pub mod rootless;
 pub mod scheduler_state;
 pub mod steamcmd_args;
 
