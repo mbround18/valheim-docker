@@ -112,19 +112,6 @@ impl TryInto<Vec<String>> for ValheimArguments {
       args.push(interval);
     }
 
-    // Add set_key to the command - supports multiple keys separated by commas
-    if let Some(set_key) = &self.set_key {
-      set_key
-        .split(',')
-        .map(str::trim)
-        .filter(|key| !key.is_empty())
-        .for_each(|key| {
-          debug!("Setting set_key to: {key}");
-          args.push(String::from("-setkey"));
-          args.push(key.to_string());
-        });
-    }
-
     // Add preset to the command
     if let Some(preset) = &self.preset {
       debug!("Setting preset to: {preset}");
@@ -140,6 +127,21 @@ impl TryInto<Vec<String>> for ValheimArguments {
         args.push(modifier.name.clone());
         args.push(modifier.value.clone());
       });
+    }
+
+    // Add set_key after the preset and modifiers: the server applies its arguments in
+    // order and a preset resets the world keys, so a -setkey before it is lost (#1530).
+    // Supports multiple keys separated by commas.
+    if let Some(set_key) = &self.set_key {
+      set_key
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .for_each(|key| {
+          debug!("Setting set_key to: {key}");
+          args.push(String::from("-setkey"));
+          args.push(key.to_string());
+        });
     }
 
     // Handle password logic similar to configure_server_options
@@ -438,6 +440,36 @@ mod tests {
     assert!(
       !has_setkey,
       "Expected no -setkey argument when set_key is None"
+    );
+  }
+
+  #[test]
+  fn test_set_key_comes_after_preset_and_modifiers() {
+    let args = ValheimArguments {
+      port: "2456".to_string(),
+      name: "Test".to_string(),
+      world: "TestWorld".to_string(),
+      public: "0".to_string(),
+      password: "testpass".to_string(),
+      command: "/bin/echo".to_string(),
+      preset: Some("hard".to_string()),
+      modifiers: Some(vec![Modifiers {
+        name: "resources".to_string(),
+        value: "more".to_string(),
+      }]),
+      set_key: Some("playerevents".to_string()),
+      save_interval: None,
+    };
+
+    let args_vec: Vec<String> = args.try_into().unwrap();
+    let pos = |flag: &str| args_vec.iter().position(|x| x == flag).unwrap();
+    assert!(
+      pos("-setkey") > pos("-preset"),
+      "-setkey must follow -preset, which resets world keys: {args_vec:?}"
+    );
+    assert!(
+      pos("-setkey") > pos("-modifier"),
+      "-setkey must follow -modifier: {args_vec:?}"
     );
   }
 
