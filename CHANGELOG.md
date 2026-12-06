@@ -249,3 +249,10 @@
 
 - chore(odin): drop unused notify and json-patch dependencies (#1603)
 - feat(rootless): support arbitrary non-root UIDs via libnss_wrapper (#1605)
+
+## v3.9.1 (2026-12-06)
+
+- docs: drift pass after v3.9.0 (#1606)
+- docs(ports): the server needs PORT and PORT+1, not three ports (#1607)
+- fix(odin): pass -setkey after -preset and -modifier (#1608)
+- fix(player-tracking): GA redb tracking + crossplay status keyword fix (#1584)
