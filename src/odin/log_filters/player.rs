@@ -4,7 +4,7 @@ use crate::notifications::enums::player::PlayerStatus::{Joined, Left};
 use crate::utils::environment::is_env_var_truthy;
 use chrono::Utc;
 use log::{debug, error, info, warn};
-use redb::{Database, DatabaseError, ReadableTable, TableDefinition, TableError};
+use redb::{Database, DatabaseError, ReadableTable, TableDefinition};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -105,73 +105,23 @@ impl PlayerList {
     }
   }
 
-  #[cfg_attr(test, allow(dead_code))]
-  fn load_redb() -> Option<Self> {
+  /// Mirrors the list into `player.redb`. Best effort: redb holds an exclusive lock on the
+  /// file while it is open, so a concurrent writer can make this fail, and `player.list`
+  /// stays the source of truth that both Odin and Huginn read.
+  fn save_redb(&self) -> bool {
     let path = PathBuf::from(Self::redb_path());
-    let parent = path.parent()?;
+    let Some(parent) = path.parent() else {
+      warn!("Invalid redb store path: {}", path.display());
+      return false;
+    };
     if let Err(e) = std::fs::create_dir_all(parent) {
       warn!("Could not create save directory for redb backend: {e}");
-      return None;
+      return false;
     }
     let db = match Self::open_redb(&path) {
       Ok(db) => db,
       Err(e) => {
         warn!(
-          "Could not open redb player store at {}: {e}",
-          path.display()
-        );
-        return None;
-      }
-    };
-    let read_txn = match db.begin_read() {
-      Ok(txn) => txn,
-      Err(e) => {
-        warn!("Could not start redb read transaction: {e}");
-        return None;
-      }
-    };
-    let table = match read_txn.open_table(PLAYERS_TABLE) {
-      Ok(table) => table,
-      Err(TableError::TableDoesNotExist(_)) => return Some(PlayerList { players: vec![] }),
-      Err(e) => {
-        warn!("Could not open redb players table: {e}");
-        return None;
-      }
-    };
-    let iter = match table.iter() {
-      Ok(iter) => iter,
-      Err(e) => {
-        warn!("Could not iterate redb players table: {e}");
-        return None;
-      }
-    };
-    let mut players = Vec::new();
-    for entry in iter {
-      match entry {
-        Ok((_, value)) => match serde_json::from_str::<Player>(value.value()) {
-          Ok(player) => players.push(player),
-          Err(e) => warn!("Skipping unreadable player record in redb: {e}"),
-        },
-        Err(e) => warn!("Skipping unreadable redb players table row: {e}"),
-      }
-    }
-    Some(PlayerList { players })
-  }
-
-  fn save_redb(&self) -> bool {
-    let path = PathBuf::from(Self::redb_path());
-    let Some(parent) = path.parent() else {
-      error!("Invalid redb store path: {}", path.display());
-      return false;
-    };
-    if let Err(e) = std::fs::create_dir_all(parent) {
-      error!("Could not create save directory for redb backend: {e}");
-      return false;
-    }
-    let db = match Self::open_redb(&path) {
-      Ok(db) => db,
-      Err(e) => {
-        error!(
           "Could not open redb player store at {}: {e}",
           path.display()
         );
@@ -181,7 +131,7 @@ impl PlayerList {
     let write_txn = match db.begin_write() {
       Ok(txn) => txn,
       Err(e) => {
-        error!("Could not start redb write transaction: {e}");
+        warn!("Could not start redb write transaction: {e}");
         return false;
       }
     };
@@ -189,7 +139,7 @@ impl PlayerList {
       let mut table = match write_txn.open_table(PLAYERS_TABLE) {
         Ok(table) => table,
         Err(e) => {
-          error!("Could not open redb players table: {e}");
+          warn!("Could not open redb players table: {e}");
           return false;
         }
       };
@@ -197,7 +147,7 @@ impl PlayerList {
       let iter = match table.iter() {
         Ok(iter) => iter,
         Err(e) => {
-          error!("Could not iterate redb players table: {e}");
+          warn!("Could not iterate redb players table: {e}");
           return false;
         }
       };
@@ -206,14 +156,14 @@ impl PlayerList {
         match entry {
           Ok((key, _)) => keys.push(key.value()),
           Err(e) => {
-            error!("Could not read redb players table row: {e}");
+            warn!("Could not read redb players table row: {e}");
             return false;
           }
         }
       }
       for key in keys {
         if let Err(e) = table.remove(key) {
-          error!("Could not clear redb players table key {key}: {e}");
+          warn!("Could not clear redb players table key {key}: {e}");
           return false;
         }
       }
@@ -221,24 +171,24 @@ impl PlayerList {
         let serialized = match serde_json::to_string(player) {
           Ok(v) => v,
           Err(e) => {
-            error!("Could not serialize player for redb: {e}");
+            warn!("Could not serialize player for redb: {e}");
             return false;
           }
         };
         if let Err(e) = table.insert(player.id, serialized.as_str()) {
-          error!("Could not insert player {} into redb: {e}", player.id);
+          warn!("Could not insert player {} into redb: {e}", player.id);
           return false;
         }
       }
     }
     if let Err(e) = write_txn.commit() {
-      error!("Could not commit redb player transaction: {e}");
+      warn!("Could not commit redb player transaction: {e}");
       return false;
     }
     true
   }
 
-  #[cfg_attr(test, allow(dead_code))]
+  #[cfg(not(test))]
   fn load_from_json_file() -> Self {
     let empty = PlayerList { players: vec![] };
     match std::fs::read_to_string(empty.path()) {
@@ -255,7 +205,9 @@ impl PlayerList {
   /// `/players` and `/metrics` request, so it is written to a sibling temp file and renamed
   /// over the original: a reader sees the old list or the new one, never half of one.
   fn save(&self) -> bool {
-    let redb_ok = self.save_redb();
+    if !self.save_redb() {
+      warn!("Could not mirror the player list into player.redb; player.list is unaffected");
+    }
     let path = self.path();
     let tmp = format!("{path}.tmp");
     let result = Path::new(&path)
@@ -263,7 +215,7 @@ impl PlayerList {
       .map_or(Ok(()), std::fs::create_dir_all)
       .and_then(|()| std::fs::write(&tmp, self.to_string()))
       .and_then(|()| std::fs::rename(&tmp, &path));
-    (match result {
+    match result {
       Ok(()) => {
         debug!("Saved player list to {path}");
         true
@@ -273,31 +225,13 @@ impl PlayerList {
         let _ = std::fs::remove_file(&tmp);
         false
       }
-    }) && redb_ok
+    }
   }
 
   /// Reads the list from disk. A missing, unreadable or corrupt file is treated as an
   /// empty list rather than a panic, since Huginn calls this while serving requests.
   #[cfg(not(test))]
   fn load() -> Self {
-    if let Some(redb_list) = Self::load_redb() {
-      if !redb_list.players.is_empty() {
-        return redb_list;
-      }
-
-      let legacy = Self::load_from_json_file();
-      if legacy.players.is_empty() {
-        return redb_list;
-      }
-
-      if legacy.save_redb() {
-        info!("Migrated player tracking state from player.list into redb");
-      } else {
-        warn!("Failed to migrate player.list state into redb; continuing with legacy list");
-      }
-      return legacy;
-    }
-    warn!("Falling back to player.list after redb player-store read failure");
     Self::load_from_json_file()
   }
 

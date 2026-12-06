@@ -4,6 +4,7 @@ use odin::{server::ServerInfo, utils::common_paths::saves_directory};
 use redb::{Database, TableDefinition};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const INFO_TABLE: TableDefinition<&str, &str> = TableDefinition::new("huginn_info");
 const MODS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("huginn_mods");
@@ -48,12 +49,18 @@ fn open_db(path: &Path) -> Option<Database> {
   }
 }
 
+/// One handle for the whole process: redb locks the file exclusively while it is open,
+/// so opening it per write would make the status and mods refreshes fail each other.
+fn db() -> Option<&'static Database> {
+  static DB: OnceLock<Option<Database>> = OnceLock::new();
+  DB.get_or_init(|| open_db(&db_path())).as_ref()
+}
+
 fn write_snapshot<T: Serialize>(table_def: TableDefinition<&str, &str>, payload: T) {
   if !tracking_enabled() {
     return;
   }
-  let path = db_path();
-  let Some(db) = open_db(&path) else {
+  let Some(db) = db() else {
     return;
   };
   let serialized = match serde_json::to_string(&Snapshot {
@@ -110,9 +117,9 @@ mod tests {
   use odin::server::ServerInfo;
   use tempfile::tempdir;
 
-  fn table_value(path: &Path, table: TableDefinition<&str, &str>) -> Option<String> {
-    let db = Database::open(path).ok()?;
-    let read_txn = db.begin_read().ok()?;
+  /// Reads through the process-wide handle: a second open of the file would be refused.
+  fn table_value(table: TableDefinition<&str, &str>) -> Option<String> {
+    let read_txn = db()?.begin_read().ok()?;
     let table = read_txn.open_table(table).ok()?;
     let value = table.get(LATEST_KEY).ok()??;
     Some(value.value().to_string())
@@ -130,13 +137,13 @@ mod tests {
     let path = saves.path().join("huginn-tracking.redb");
     assert!(path.exists(), "expected redb tracking file to exist");
     assert!(
-      table_value(&path, INFO_TABLE)
+      table_value(INFO_TABLE)
         .as_deref()
         .is_some_and(|value| value.contains("\"payload\"")),
       "expected info snapshot payload in redb table"
     );
     assert!(
-      table_value(&path, MODS_TABLE)
+      table_value(MODS_TABLE)
         .as_deref()
         .is_some_and(|value| value.contains("Jotunn")),
       "expected mods snapshot payload in redb table"
