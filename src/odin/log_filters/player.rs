@@ -4,10 +4,11 @@ use crate::notifications::enums::player::PlayerStatus::{Joined, Left};
 use crate::utils::environment::is_env_var_truthy;
 use chrono::Utc;
 use log::{debug, error, info, warn};
+use redb::{Database, DatabaseError, ReadableTable, TableDefinition};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// `Got character ZDOID from <name> : <peer id>:<zdo index>`; the peer id can be negative.
@@ -24,6 +25,8 @@ static LEFT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
   )
   .expect("Failed to compile left_regex")
 });
+
+const PLAYERS_TABLE: TableDefinition<i64, &str> = TableDefinition::new("players");
 
 #[derive(Serialize, Deserialize, Debug)]
 struct Player {
@@ -75,10 +78,136 @@ pub struct PlayerList {
 }
 
 impl PlayerList {
+  fn normalize_online_players(mut players: Vec<Player>, max_players: Option<usize>) -> Vec<Player> {
+    players.sort_by_key(|p| p.last_seen);
+    players.dedup_by(|a, b| a.name == b.name);
+    if let Some(limit) = max_players {
+      if players.len() > limit {
+        players = players.split_off(players.len() - limit);
+      }
+    }
+    players.sort_by_key(|p| p.joined_at);
+    players
+  }
+
+  fn redb_path() -> String {
+    format!(
+      "{}/player.redb",
+      crate::utils::common_paths::saves_directory()
+    )
+  }
+
+  fn open_redb(path: &Path) -> Result<Database, DatabaseError> {
+    if path.exists() {
+      Database::open(path)
+    } else {
+      Database::create(path)
+    }
+  }
+
+  /// Mirrors the list into `player.redb`. Best effort: redb holds an exclusive lock on the
+  /// file while it is open, so a concurrent writer can make this fail, and `player.list`
+  /// stays the source of truth that both Odin and Huginn read.
+  fn save_redb(&self) -> bool {
+    let path = PathBuf::from(Self::redb_path());
+    let Some(parent) = path.parent() else {
+      warn!("Invalid redb store path: {}", path.display());
+      return false;
+    };
+    if let Err(e) = std::fs::create_dir_all(parent) {
+      warn!("Could not create save directory for redb backend: {e}");
+      return false;
+    }
+    let db = match Self::open_redb(&path) {
+      Ok(db) => db,
+      Err(e) => {
+        warn!(
+          "Could not open redb player store at {}: {e}",
+          path.display()
+        );
+        return false;
+      }
+    };
+    let write_txn = match db.begin_write() {
+      Ok(txn) => txn,
+      Err(e) => {
+        warn!("Could not start redb write transaction: {e}");
+        return false;
+      }
+    };
+    {
+      let mut table = match write_txn.open_table(PLAYERS_TABLE) {
+        Ok(table) => table,
+        Err(e) => {
+          warn!("Could not open redb players table: {e}");
+          return false;
+        }
+      };
+
+      let iter = match table.iter() {
+        Ok(iter) => iter,
+        Err(e) => {
+          warn!("Could not iterate redb players table: {e}");
+          return false;
+        }
+      };
+      let mut keys = Vec::new();
+      for entry in iter {
+        match entry {
+          Ok((key, _)) => keys.push(key.value()),
+          Err(e) => {
+            warn!("Could not read redb players table row: {e}");
+            return false;
+          }
+        }
+      }
+      for key in keys {
+        if let Err(e) = table.remove(key) {
+          warn!("Could not clear redb players table key {key}: {e}");
+          return false;
+        }
+      }
+      for player in &self.players {
+        let serialized = match serde_json::to_string(player) {
+          Ok(v) => v,
+          Err(e) => {
+            warn!("Could not serialize player for redb: {e}");
+            return false;
+          }
+        };
+        if let Err(e) = table.insert(player.id, serialized.as_str()) {
+          warn!("Could not insert player {} into redb: {e}", player.id);
+          return false;
+        }
+      }
+    }
+    if let Err(e) = write_txn.commit() {
+      warn!("Could not commit redb player transaction: {e}");
+      return false;
+    }
+    true
+  }
+
+  #[cfg(not(test))]
+  fn load_from_json_file() -> Self {
+    let empty = PlayerList { players: vec![] };
+    match std::fs::read_to_string(empty.path()) {
+      Ok(content) => PlayerList::from(content),
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => empty,
+      Err(e) => {
+        warn!("Could not read player list {}: {e}", empty.path());
+        empty
+      }
+    }
+  }
+
   /// Writes the list atomically. Huginn reads this file from another process on every
   /// `/players` and `/metrics` request, so it is written to a sibling temp file and renamed
   /// over the original: a reader sees the old list or the new one, never half of one.
   fn save(&self) -> bool {
+    if !self.save_redb() {
+      warn!("Could not mirror the player list into player.redb; player.list is unaffected");
+    }
     let path = self.path();
     let tmp = format!("{path}.tmp");
     let result = Path::new(&path)
@@ -103,15 +232,7 @@ impl PlayerList {
   /// empty list rather than a panic, since Huginn calls this while serving requests.
   #[cfg(not(test))]
   fn load() -> Self {
-    let empty = PlayerList { players: vec![] };
-    match std::fs::read_to_string(empty.path()) {
-      Ok(content) => PlayerList::from(content),
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => empty,
-      Err(e) => {
-        warn!("Could not read player list {}: {e}", empty.path());
-        empty
-      }
-    }
+    Self::load_from_json_file()
   }
 
   /// Records `id` as online under `name`; returns true if the player was not online before.
@@ -124,7 +245,7 @@ impl PlayerList {
       .map(|p| p.joined_at);
     let is_new = existing.is_none();
     let joined_at = existing.unwrap_or(now);
-    self.players.retain(|p| p.id != id);
+    self.players.retain(|p| p.id != id && p.name != name);
     self.players.push(Player {
       id,
       zdo_index,
@@ -176,8 +297,15 @@ impl PlayerList {
 
   /// The players currently online.
   pub fn online() -> Vec<OnlinePlayer> {
-    PlayerList::default()
-      .players
+    Self::online_limited(None)
+  }
+
+  /// The players currently online, bounded by the current A2S-reported player count.
+  ///
+  /// If the local log-derived list grows beyond what the server reports, we keep the most
+  /// recently seen entries to avoid stale "ghost players" and duplicate same-name sessions.
+  pub fn online_limited(max_players: Option<usize>) -> Vec<OnlinePlayer> {
+    Self::normalize_online_players(PlayerList::default().players, max_players)
       .into_iter()
       .map(|p| OnlinePlayer {
         name: p.name,
@@ -454,6 +582,56 @@ mod tests {
     assert!(list.players.is_empty());
   }
 
+  #[test]
+  fn reconnect_with_new_peer_id_replaces_stale_same_name_entry() {
+    let mut list = PlayerList {
+      players: vec![Player {
+        id: 111,
+        zdo_index: 1,
+        name: "Viking".to_string(),
+        last_seen: 100,
+        joined_at: 100,
+      }],
+    };
+
+    assert!(list.join(222, 7, "Viking".to_string()));
+    assert_eq!(list.players.len(), 1);
+    assert_eq!(list.players[0].id, 222);
+    assert_eq!(list.players[0].name, "Viking");
+    assert_ne!(list.players[0].joined_at, 100);
+  }
+
+  #[test]
+  fn online_limited_dedupes_by_name_and_caps_to_server_count() {
+    let players = vec![
+      Player {
+        id: 1,
+        zdo_index: 1,
+        name: "Viking".to_string(),
+        last_seen: 10,
+        joined_at: 10,
+      },
+      Player {
+        id: 2,
+        zdo_index: 1,
+        name: "Viking".to_string(),
+        last_seen: 20,
+        joined_at: 20,
+      },
+      Player {
+        id: 3,
+        zdo_index: 1,
+        name: "Sir Lance".to_string(),
+        last_seen: 30,
+        joined_at: 30,
+      },
+    ];
+    let reconciled = PlayerList::normalize_online_players(players, Some(1));
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].name, "Sir Lance");
+    assert_eq!(reconciled[0].joined_at, 30);
+  }
+
   /// Huginn parses this file while Odin rewrites it; garbage must never panic.
   #[test]
   fn corrupt_or_truncated_lists_read_as_empty() {
@@ -487,6 +665,16 @@ mod tests {
       !saves.dir.path().join("player.list.tmp").exists(),
       "temp file should be renamed away"
     );
+  }
+
+  #[test]
+  #[serial]
+  fn save_writes_redb_database() {
+    let saves = SaveDir::new();
+    let mut list = PlayerList { players: vec![] };
+    list.join(7, 1, "Viking".to_string());
+    assert!(list.save());
+    assert!(saves.dir.path().join("player.redb").exists());
   }
 
   #[test]
