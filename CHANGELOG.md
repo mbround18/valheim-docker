@@ -261,3 +261,9 @@
 
 - docs(webhooks): document JOIN_CODE_NOTIFICATION (#1609)
 - fix(status): report server state when A2S gets no answer (crossplay, PUBLIC=0) (#1612)
+
+## v3.9.3 (2026-12-09)
+
+- fix(compose): use UPDATE_ON_STARTUP in the example compose file (#1613)
+- fix(deps): update rust dependencies (#1582)
+- fix(deps): redb 5 with in-place file upgrade, serde-saphyr 3, Rust 1.100 (#1614)
