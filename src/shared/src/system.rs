@@ -19,25 +19,43 @@ pub struct SystemMetrics {
 }
 
 pub fn collect_system_metrics() -> SystemMetrics {
-  let mut sys = System::new();
-  sys.refresh_memory();
-  sys.refresh_cpu_all();
+  // Memory and CPU. sysinfo cannot read the system without /proc; report zeros then
+  // rather than failing the caller (a metrics scrape or a status request).
+  let (mem_total, mem_used, swap_total, swap_used, cpus) = match System::new() {
+    Ok(mut sys) => {
+      sys.refresh_memory();
+      sys.refresh_cpu_all();
+      (
+        sys.total_memory(),
+        sys.used_memory(),
+        sys.total_swap(),
+        sys.used_swap(),
+        sys.cpus().len(),
+      )
+    }
+    Err(e) => {
+      log::warn!("Could not read memory and CPU information: {e}");
+      (0, 0, 0, 0, 0)
+    }
+  };
 
   // Disk aggregation
-  let disks = Disks::new_with_refreshed_list();
   let mut total_disk_bytes: u64 = 0;
   let mut available_disk_bytes: u64 = 0;
-  for d in disks.list() {
-    total_disk_bytes += d.total_space();
-    available_disk_bytes += d.available_space();
+  match Disks::new_with_refreshed_list() {
+    Ok(disks) => {
+      for d in &disks {
+        total_disk_bytes += d.total_space();
+        available_disk_bytes += d.available_space();
+      }
+    }
+    Err(e) => log::warn!("Could not read disk information: {e}"),
   }
 
-  let mem_total = sys.total_memory();
-  let mem_used = sys.used_memory();
-  let swap_total = sys.total_swap();
-  let swap_used = sys.used_swap();
-  let cpus = sys.cpus().len();
-  let load = sysinfo::System::load_average();
+  let load = sysinfo::System::load_average().unwrap_or_else(|e| {
+    log::warn!("Could not read the load average: {e}");
+    sysinfo::LoadAvg::default()
+  });
 
   SystemMetrics {
     total_memory_bytes: mem_total,
