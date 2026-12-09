@@ -980,9 +980,9 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "granit-parser"
-version = "2.2.0"
+version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+checksum = "a5881e6505660c4aed7f51996c1de13aa09c1e9a61a09ab30132ed870bb26368"
 dependencies = [
  "arraydeque",
  "smallvec",
@@ -1140,7 +1140,7 @@ dependencies = [
  "chrono",
  "log",
  "odin",
- "redb",
+ "redb 5.0.1",
  "regex",
  "serde",
  "serde_json",
@@ -1881,7 +1881,7 @@ dependencies = [
  "mockito",
  "once_cell",
  "rand 0.10.4",
- "redb",
+ "redb 5.0.1",
  "regex",
  "reqwest",
  "semver",
@@ -2259,6 +2259,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2491,9 +2500,9 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "2.2.0"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+checksum = "cc57e92db721674b093ae5f4381b58270e51703cb03c967c9b9cbb3a3195fe58"
 dependencies = [
  "annotate-snippets",
  "base64 0.23.1",
@@ -2658,7 +2667,10 @@ version = "0.1.0"
 dependencies = [
  "log",
  "nix",
+ "redb 2.6.4",
+ "redb 5.0.1",
  "sysinfo",
+ "tempfile",
  "tracing",
  "tracing-log",
  "tracing-subscriber",
@@ -2807,7 +2819,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys",

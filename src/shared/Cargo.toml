@@ -17,3 +17,9 @@ nix = { version = "0.32.0", default-features = false, features = [
     "fs",
     "user",
 ] }
+redb = "5.0.0"
+# Only to upgrade files written by redb 2.x (file format v2), which redb 3+ cannot open.
+redb2 = { package = "redb", version = "2.6.4" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
