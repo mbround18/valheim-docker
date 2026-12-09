@@ -28,6 +28,12 @@ const SESSION_REGISTERED: &str = "registered with join code";
 static REGISTRATION_FAILING: AtomicBool = AtomicBool::new(false);
 static LAST_JOIN_CODE: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
+/// A crossplay server logs `Game server connected` whenever Steam comes up, which can be
+/// before the world has even loaded; it is only joinable once its session registers.
+fn crossplay_enabled() -> bool {
+  is_env_var_truthy("ENABLE_CROSSPLAY")
+}
+
 /// A launch/shutdown milestone parsed from one server log line.
 #[derive(Debug, PartialEq, Eq)]
 enum LaunchProbe {
@@ -97,13 +103,18 @@ pub fn handle_launch_probes(line: &str) {
       }
     }
     Some(LaunchProbe::Connected) => {
-      debug!("Detected '{CONNECT_OK}'. Sending Start notification.");
       REGISTRATION_FAILING.store(false, Ordering::SeqCst);
-      NotificationEvent::Start(EventStatus::Successful).send_notification(None);
+      if crossplay_enabled() {
+        debug!("Detected '{CONNECT_OK}'. Crossplay is on, so waiting for the session to register.");
+      } else {
+        debug!("Detected '{CONNECT_OK}'. Sending Start notification.");
+        NotificationEvent::Start(EventStatus::Successful).send_notification(None);
+      }
     }
     Some(LaunchProbe::SessionRegistered) => {
-      debug!("Detected '{SESSION_REGISTERED}'. Marking the crossplay session ready.");
+      debug!("Detected '{SESSION_REGISTERED}'. Marking the crossplay session ready and sending Start notification.");
       mark_session_ready();
+      NotificationEvent::Start(EventStatus::Successful).send_notification(None);
     }
     Some(LaunchProbe::Stopped) => {
       debug!("Detected '{STEAM_DESTROY}'. Sending Stop notification.");
@@ -182,6 +193,7 @@ mod tests {
         "WEBHOOK_STATUS_SUCCESSFUL",
         "WEBHOOK_STATUS_FAILED",
         "JOIN_CODE_NOTIFICATION",
+        "ENABLE_CROSSPLAY",
         crate::constants::GAME_LOCATION,
       ] {
         std::env::remove_var(var);
@@ -205,20 +217,33 @@ mod tests {
     assert_eq!(classify(SESSION), Some(LaunchProbe::SessionRegistered));
   }
 
-  /// Crossplay readiness (#1571): the session line marks the server ready without any
-  /// webhook, and shutdown takes the mark away again.
+  /// Crossplay readiness (#1571): the session line marks the server ready, and shutdown
+  /// takes the mark away again.
   #[test]
   #[serial]
   fn a_crossplay_session_is_marked_ready_until_shutdown() {
-    let mut webhook = Webhook::new();
-    let started = webhook.expect("Start", "Successful", 0);
+    let _webhook = Webhook::new();
 
     handle_launch_probes(SESSION);
     assert!(crate::server::session_ready());
-    started.assert();
 
     handle_launch_probes(DESTROY);
     assert!(!crate::server::session_ready());
+  }
+
+  /// With crossplay on, `Game server connected` can come before the world loads, so the
+  /// one Start webhook waits for the session to register.
+  #[test]
+  #[serial]
+  fn a_crossplay_start_notifies_once_the_session_registers() {
+    let mut webhook = Webhook::new();
+    std::env::set_var("ENABLE_CROSSPLAY", "1");
+    let started = webhook.expect("Start", "Successful", 1);
+
+    handle_launch_probes(CONNECTED);
+    handle_launch_probes(SESSION);
+
+    started.assert();
   }
 
   #[test]
