@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use sysinfo::{Pid, Signal, System};
 
 pub struct ServerProcess {
-  system: System,
+  /// `None` when the process table could not be read; every lookup then finds nothing.
+  system: Option<System>,
 }
 
 /// What came of signalling the Valheim root processes.
@@ -28,19 +29,23 @@ pub struct ForeignProcess {
 impl ServerProcess {
   pub fn new() -> ServerProcess {
     ServerProcess {
-      system: System::new_all(),
+      system: System::new_all()
+        .inspect_err(|e| error!("Could not read the process table: {e}"))
+        .ok(),
     }
   }
 
   pub fn valheim_processes(&mut self) -> Vec<&sysinfo::Process> {
-    self.system.refresh_all();
+    let Some(system) = self.system.as_mut() else {
+      return Vec::new();
+    };
+    system.refresh_all();
     debug!(
       "Scanning for Valheim processes via system module. Number of processes: {}",
-      self.system.processes().len()
+      system.processes().len()
     );
 
-    self
-      .system
+    system
       .processes()
       .values()
       .filter(|process| is_valheim_executable(process))
@@ -78,7 +83,7 @@ impl ServerProcess {
 
   fn current_uid(&self) -> Option<sysinfo::Uid> {
     let pid = sysinfo::get_current_pid().ok()?;
-    self.system.process(pid)?.user_id().cloned()
+    self.system.as_ref()?.process(pid)?.user_id().cloned()
   }
 
   pub fn send_interrupt(&mut self) -> SignalReport {
@@ -114,7 +119,11 @@ impl ServerProcess {
     let mut report = SignalReport::default();
     for pid in roots {
       info!("Found Valheim process with PID: {}", pid.as_u32());
-      if signal_pid(&self.system, pid, signal) {
+      if self
+        .system
+        .as_ref()
+        .is_some_and(|system| signal_pid(system, pid, signal))
+      {
         report.delivered += 1;
       } else {
         report.refused += 1;
