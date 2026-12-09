@@ -28,6 +28,7 @@ fn create_log_files() -> Result<(File, File), Error> {
 
 pub fn start_daemonized(config: ValheimArguments) -> Result<CommandResult, Error> {
   debug!("Starting server daemonized...");
+  super::clear_session_ready();
   let (stdout, stderr) = create_log_files().unwrap();
   let command = start(config);
   Daemonize::new()

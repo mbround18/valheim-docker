@@ -1,6 +1,7 @@
 use crate::notifications::enums::{
   event_status::EventStatus, notification_event::NotificationEvent,
 };
+use crate::server::{clear_session_ready, mark_session_ready};
 use crate::utils::environment::is_env_var_truthy;
 use log::{debug, error};
 use regex::Regex;
@@ -18,6 +19,9 @@ static JOIN_CODE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r"(?i)\b(?:join code|server code)\b[^a-zA-Z0-9]*([a-zA-Z0-9]{4,12})")
     .expect("valid join-code regex")
 });
+/// `Session "<name>" registered with join code 080666`: a crossplay server is joinable.
+/// Only crossplay servers log it.
+const SESSION_REGISTERED: &str = "registered with join code";
 
 /// Whether the last master-server registration attempt failed. Valheim retries every
 /// minute or so, so only the first failure of a streak sends a webhook.
@@ -32,6 +36,8 @@ enum LaunchProbe {
   /// Could not reach the Steam master server. The server keeps running, it just does not
   /// appear in the public server browser.
   ConnectFailed,
+  /// A crossplay (PlayFab) session is up and accepting players.
+  SessionRegistered,
   Stopped,
 }
 
@@ -40,6 +46,8 @@ fn classify(line: &str) -> Option<LaunchProbe> {
     Some(LaunchProbe::ConnectFailed)
   } else if line.contains(CONNECT_OK) {
     Some(LaunchProbe::Connected)
+  } else if line.contains(SESSION_REGISTERED) {
+    Some(LaunchProbe::SessionRegistered)
   } else if line.contains(STEAM_DESTROY) {
     Some(LaunchProbe::Stopped)
   } else {
@@ -93,8 +101,13 @@ pub fn handle_launch_probes(line: &str) {
       REGISTRATION_FAILING.store(false, Ordering::SeqCst);
       NotificationEvent::Start(EventStatus::Successful).send_notification(None);
     }
+    Some(LaunchProbe::SessionRegistered) => {
+      debug!("Detected '{SESSION_REGISTERED}'. Marking the crossplay session ready.");
+      mark_session_ready();
+    }
     Some(LaunchProbe::Stopped) => {
       debug!("Detected '{STEAM_DESTROY}'. Sending Stop notification.");
+      clear_session_ready();
       NotificationEvent::Stop(EventStatus::Successful).send_notification(None);
     }
     None => {}
@@ -113,12 +126,15 @@ mod tests {
   const CONNECTED: &str = "09/15/2026 18:16:18: Game server connected";
   const DESTROY: &str = "09/15/2026 18:20:02: Steam manager on destroy";
   const JOIN_CODE: &str = "10/25/2026 14:07:02: Session ready with join code AB12CD";
+  const SESSION: &str =
+    "10/20/2026 10:32:51: Session \"ProbeServer\" registered with join code 080666";
 
   /// Points the notifier at a mock webhook with both status switches on, and resets the
   /// streak so every test starts from a server that has just come up. Restores the
   /// environment on drop, since these are process-wide.
   struct Webhook {
     server: ServerGuard,
+    _game_dir: tempfile::TempDir,
   }
 
   impl Webhook {
@@ -133,7 +149,14 @@ mod tests {
         .lock()
         .expect("join code mutex poisoned")
         .take();
-      Webhook { server }
+      // The session probe writes its marker under the game directory.
+      let game_dir = tempfile::TempDir::new().unwrap();
+      std::fs::create_dir_all(game_dir.path().join("logs")).unwrap();
+      std::env::set_var(crate::constants::GAME_LOCATION, game_dir.path());
+      Webhook {
+        server,
+        _game_dir: game_dir,
+      }
     }
 
     /// Expects exactly `times` webhooks for one `<name> <status>` event, matched on the
@@ -159,6 +182,7 @@ mod tests {
         "WEBHOOK_STATUS_SUCCESSFUL",
         "WEBHOOK_STATUS_FAILED",
         "JOIN_CODE_NOTIFICATION",
+        crate::constants::GAME_LOCATION,
       ] {
         std::env::remove_var(var);
       }
@@ -178,6 +202,23 @@ mod tests {
     assert_eq!(classify(FAILED), Some(LaunchProbe::ConnectFailed));
     assert_eq!(classify(CONNECTED), Some(LaunchProbe::Connected));
     assert_eq!(classify(DESTROY), Some(LaunchProbe::Stopped));
+    assert_eq!(classify(SESSION), Some(LaunchProbe::SessionRegistered));
+  }
+
+  /// Crossplay readiness (#1571): the session line marks the server ready without any
+  /// webhook, and shutdown takes the mark away again.
+  #[test]
+  #[serial]
+  fn a_crossplay_session_is_marked_ready_until_shutdown() {
+    let mut webhook = Webhook::new();
+    let started = webhook.expect("Start", "Successful", 0);
+
+    handle_launch_probes(SESSION);
+    assert!(crate::server::session_ready());
+    started.assert();
+
+    handle_launch_probes(DESTROY);
+    assert!(!crate::server::session_ready());
   }
 
   #[test]

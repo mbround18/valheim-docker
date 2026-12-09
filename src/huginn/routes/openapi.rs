@@ -20,6 +20,7 @@ pub fn invoke() -> Json {
             "max_players",
             "map",
             "online",
+            "state",
             "bepinex",
             "jobs",
             "scheduler_state"
@@ -31,6 +32,11 @@ pub fn invoke() -> Json {
             "max_players": { "type": "integer", "format": "uint8", "minimum": 0, "maximum": 255 },
             "map": { "type": "string" },
             "online": { "type": "boolean" },
+            "state": {
+              "type": "string",
+              "enum": ["offline", "starting", "listening", "online"],
+              "description": "offline: no server process. starting: process up, no port open yet. listening: query port open, world still loading. online: accepting players. Servers that answer no Steam query (crossplay, PUBLIC=0) are placed by port probes and, for crossplay, the session-registered log line; players then come from the server log and version is Unknown."
+            },
             "bepinex": { "$ref": "#/components/schemas/BepInExInfo" },
             "jobs": {
               "type": "array",
@@ -108,9 +114,10 @@ pub fn invoke() -> Json {
         },
         "HealthResponse": {
           "type": "object",
-          "required": ["online", "name"],
+          "required": ["online", "state", "name"],
           "properties": {
             "online": { "type": "boolean" },
+            "state": { "$ref": "#/components/schemas/StatusResponse/properties/state" },
             "name": { "type": "string" }
           }
         },
