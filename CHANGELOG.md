@@ -256,3 +256,8 @@
 - docs(ports): the server needs PORT and PORT+1, not three ports (#1607)
 - fix(odin): pass -setkey after -preset and -modifier (#1608)
 - fix(player-tracking): GA redb tracking + crossplay status keyword fix (#1584)
+
+## v3.9.2 (2026-12-09)
+
+- docs(webhooks): document JOIN_CODE_NOTIFICATION (#1609)
+- fix(status): report server state when A2S gets no answer (crossplay, PUBLIC=0) (#1612)
