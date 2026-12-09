@@ -41,7 +41,7 @@ pub fn invoke() -> Json {
         sessions,
       });
     };
-    if let Ok(client) = a2s::A2SClient::new() {
+    if let Ok(client) = odin::server::a2s_client() {
       match client.players(socket) {
         Ok(players) => {
           names = players

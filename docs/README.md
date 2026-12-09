@@ -370,7 +370,7 @@ This repo includes a CLI tool called [Odin] for managing the server inside the c
 
 > Note on `ADDRESS`: This can be set to `127.0.0.1:<your query port>` or `<your public IP>:<your query port>` but does not have to be set. If it is set, it will prevent Odin from reaching out to AWS IP service to ask for your public IP address. Keep in mind, your query port is +1 of what you set in the `PORT` env variable for your Valheim server.
 >
-> Another note: Your server must be public (e.g., `PUBLIC=1`) for Odin+Huginn to collect and report statistics.
+> Another note: Player counts and version come from a Steam query, which only answers when your server is public (`PUBLIC=1`) and crossplay is off. Otherwise Huginn works the status out locally: `state` in `/status` and `/health` is `starting` while the process boots, `listening` once the query port opens and the world is loading, and `online` once the server accepts players (the game port opens, or for crossplay, the log reports the session registered with a join code). In that mode players are counted from the server log and version shows as unknown.
 
 ## Feature Information
 
