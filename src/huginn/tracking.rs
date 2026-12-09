@@ -35,12 +35,7 @@ fn open_db(path: &Path) -> Option<Database> {
     error!("Could not create tracking directory for Huginn redb: {e}");
     return None;
   }
-  let db = if path.exists() {
-    Database::open(path)
-  } else {
-    Database::create(path)
-  };
-  match db {
+  match shared::redb_store::open_or_create(path) {
     Ok(db) => Some(db),
     Err(e) => {
       error!("Could not open Huginn redb store {}: {e}", path.display());
@@ -115,6 +110,7 @@ pub(crate) fn record_mods_snapshot(mods: &[(String, Option<String>)]) {
 mod tests {
   use super::*;
   use odin::server::ServerInfo;
+  use redb::{ReadableDatabase, ReadableTable};
   use tempfile::tempdir;
 
   /// Reads through the process-wide handle: a second open of the file would be refused.

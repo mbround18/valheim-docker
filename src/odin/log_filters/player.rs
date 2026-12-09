@@ -4,7 +4,7 @@ use crate::notifications::enums::player::PlayerStatus::{Joined, Left};
 use crate::utils::environment::is_env_var_truthy;
 use chrono::Utc;
 use log::{debug, error, info, warn};
-use redb::{Database, DatabaseError, ReadableTable, TableDefinition};
+use redb::{Database, ReadableTable, TableDefinition};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -97,12 +97,8 @@ impl PlayerList {
     )
   }
 
-  fn open_redb(path: &Path) -> Result<Database, DatabaseError> {
-    if path.exists() {
-      Database::open(path)
-    } else {
-      Database::create(path)
-    }
+  fn open_redb(path: &Path) -> Result<Database, shared::redb_store::OpenError> {
+    shared::redb_store::open_or_create(path)
   }
 
   /// Mirrors the list into `player.redb`. Best effort: redb holds an exclusive lock on the
