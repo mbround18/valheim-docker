@@ -1,5 +1,5 @@
 {
-  "extends": ["config:recommended"],
+  "extends": ["github>mbround18/.github", "config:recommended"],
   "labels": ["dependencies", "patch"],
   "automerge": true,
   "platformAutomerge": true,
