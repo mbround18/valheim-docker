@@ -22,7 +22,7 @@ jobs:
   assign:
     runs-on: ubuntu-latest
     steps:
-      - uses: mbround18/paws/actions/paws-up@v0.0.1-prerelease.53
+      - uses: mbround18/paws/actions/paws-up@18acb8967e731ec4b16e17c85bee0db8a686becf # v0.0.1-prerelease.53
         with:
           install-dagger: "false"
       - run: paws assign --skip-bots
