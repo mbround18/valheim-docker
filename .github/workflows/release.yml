@@ -70,10 +70,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
       PR_LABELS: ${{ needs.gate.outputs.labels }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: mbround18/paws/actions/paws-up@v0.0.1-prerelease.53
+      - uses: mbround18/paws/actions/paws-up@18acb8967e731ec4b16e17c85bee0db8a686becf # v0.0.1-prerelease.53
         with:
           version: v0.0.1-prerelease.53
       # Resolve the version from the merged PR's major/minor/patch label without
