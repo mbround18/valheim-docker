@@ -1140,7 +1140,7 @@ dependencies = [
  "chrono",
  "log",
  "odin",
- "redb 5.0.1",
+ "redb",
  "regex",
  "serde",
  "serde_json",
@@ -1881,7 +1881,7 @@ dependencies = [
  "mockito",
  "once_cell",
  "rand 0.10.4",
- "redb 5.0.1",
+ "redb",
  "regex",
  "reqwest",
  "semver",
@@ -2248,15 +2248,6 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
-
-[[package]]
-name = "redb"
-version = "2.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d64e07496d293ad8ed401c4d193d5b9f0f97671fbd5bf21d691a0c7d2c53dc8"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "redb"
@@ -2667,8 +2658,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "nix",
- "redb 2.6.4",
- "redb 5.0.1",
+ "redb",
  "sysinfo",
  "tempfile",
  "tracing",
